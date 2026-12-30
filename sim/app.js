@@ -1,0 +1,286 @@
+import model from './data/model.js';
+import { createBreast, createModel } from './lib/breast.js';
+import { rbfWeights, SUBSTEP } from './lib/formula.js';
+import { BASE_CENTER, makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
+import { G, inputsFrom, mirror, pose, rotation } from './lib/motion.js';
+
+const $ = id => document.getElementById(id);
+const coefficients = createModel(model);
+
+const ui = { volume: 400, garment: 'bare', motion: 'run' };
+let coef, left, right, surface, rest;
+let t = 0, playing = true, camera = { yaw: 40 * Math.PI / 180, pitch: 0.08 };
+const trace = [];
+
+// ---- 表面: 19点 + 周縁の固定点から線形 RBF ------------------------------
+const mesh = makeBreast(400);
+const skinIndex = new Map(mesh.skin.map((id, k) => [id, k]));
+const anchors = [];
+for (let j = 0; j <= NS; j += 3) {
+  for (let i = 0; i <= NS; i += 3) if (i === 0 || j === 0 || i === NS || j === NS) anchors.push(skinIndex.get(nodeId(i, j, NZ)));
+}
+
+function rebuild() {
+  coef = coefficients(ui.volume, ui.garment);
+  left ??= createBreast(coef);
+  right ??= createBreast(coef);
+  left.setCoefficients(coef);
+  right.setCoefficients(coef);
+  rest = Array.from({ length: mesh.skin.length }, (_, k) => [coef.x0[3 * k], coef.x0[3 * k + 1], coef.x0[3 * k + 2]]);
+  const points = mesh.points.map(p => [0, 1, 2].map(i => p.ids.reduce((s, id, a) => s + p.w[a] * rest[skinIndex.get(id)][i], 0)));
+  surface = { points, weights: rbfWeights([...points, ...anchors.map(k => rest[k])], rest) };
+}
+
+// ---- 入力 ---------------------------------------------------------------
+// 手で動かすモード: 目標位置に臨界減衰で追従させ、加速度を有界にする
+const hand = { pos: [0, 0, 0], vel: [0, 0, 0], acc: [0, 0, 0], target: [0, 0, 0] };
+
+function handInput(dt) {
+  const w = 22;
+  for (let i = 0; i < 3; i++) {
+    const a = Math.max(-3 * G, Math.min(3 * G, w * w * (hand.target[i] - hand.pos[i]) - 2 * w * hand.vel[i]));
+    hand.acc[i] = a;
+    hand.vel[i] += a * dt;
+    hand.pos[i] += hand.vel[i] * dt;
+  }
+  return Float64Array.from([-hand.acc[0], -G - hand.acc[1], -hand.acc[2], 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+const currentPose = () => (ui.motion === 'drag' ? [...hand.pos, 0, 0, 0, 0, 0] : pose(ui.motion, t));
+
+function advance(seconds) {
+  let steps = Math.round(seconds / SUBSTEP);
+  while (steps-- > 0) {
+    t += SUBSTEP;
+    const input = ui.motion === 'drag' ? handInput(SUBSTEP) : inputsFrom(u => pose(ui.motion, u), t - SUBSTEP / 2);
+    left.step(input, SUBSTEP);
+    right.step(mirror(input), SUBSTEP);
+  }
+}
+
+// ---- 描画 ---------------------------------------------------------------
+function fit(canvas) {
+  const ratio = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  return ctx;
+}
+
+const STOPS = [[68, 58, 130], [49, 110, 142], [38, 156, 137], [110, 196, 90], [240, 220, 60]];
+function colormap(u) {
+  const x = Math.max(0, Math.min(0.9999, u)) * (STOPS.length - 1), i = Math.floor(x), a = x - i;
+  return STOPS[i].map((v, k) => v + a * (STOPS[i + 1][k] - v));
+}
+
+/** 変形後の表面節点 (胸郭座標) と変位の大きさ [mm]。後ろに胸壁側の周縁を足す。 */
+function deformed(y, side) {
+  const skin = rest.map((p, k) => {
+    const w = surface.weights[k], d = [0, 0, 0];
+    for (let j = 0; j < 19; j++) for (let i = 0; i < 3; i++) d[i] += w[j] * y[3 * j + i];
+    return {
+      p: [side * (BASE_CENTER[0] + p[0] + d[0] / 1000), p[1] + d[1] / 1000, p[2] + d[2] / 1000],
+      mm: Math.hypot(...d)
+    };
+  });
+  return skin.concat(RIM.map(k => ({ p: [side * (BASE_CENTER[0] + rest[k][0]), rest[k][1], -0.006], mm: 0 })));
+}
+
+function torso() {
+  const nx = 14, ny = 12, verts = [];
+  for (let j = 0; j <= ny; j++) {
+    for (let i = 0; i <= nx; i++) {
+      const u = 2 * i / nx - 1, v = 2 * j / ny - 1;
+      verts.push({ p: [0.175 * u, 0.17 * v - 0.005, -0.004 - 0.07 * u ** 4 - 0.01 * v * v], mm: null });
+    }
+  }
+  const quads = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) quads.push([j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i]);
+  return { verts, quads };
+}
+const TORSO = torso();
+const QUADS = [];
+for (let j = 0; j < NS; j++) {
+  for (let i = 0; i < NS; i++) {
+    const n = NS + 1;
+    QUADS.push([j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i]);
+  }
+}
+
+// 周縁を一周する節点。胸壁 (z = 0) との間を側面で塞ぐ。
+const n = NS + 1;
+const RIM = [
+  ...Array.from({ length: NS }, (_, i) => i),
+  ...Array.from({ length: NS }, (_, j) => j * n + NS),
+  ...Array.from({ length: NS }, (_, i) => NS * n + NS - i),
+  ...Array.from({ length: NS }, (_, j) => (NS - j) * n)
+];
+RIM.forEach((k, m) => {
+  const next = (m + 1) % RIM.length;
+  QUADS.push([k, n * n + m, n * n + next, RIM[next]]);
+});
+
+function draw() {
+  const canvas = $('view'), ctx = fit(canvas);
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  ctx.clearRect(0, 0, width, height);
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const scale = Math.min(width / 0.46, height / 0.40);
+  const moving = $('body').checked ? currentPose() : [0, 0, 0, 0, 0, 0];
+  const R = rotation(moving[3], moving[4], moving[5]);
+  const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw), cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+  const view = p => {
+    const w = [0, 1, 2].map(i => R[3 * i] * p[0] + R[3 * i + 1] * p[1] + R[3 * i + 2] * p[2] + moving[i]);
+    const x = cy * w[0] - sy * w[2], z = sy * w[0] + cy * w[2];
+    return [x, cp * w[1] - sp * z, sp * w[1] + cp * z];
+  };
+  const screen = v => [width / 2 + v[0] * scale, height / 2 - v[1] * scale];
+  const contour = $('contour').checked;
+  const yl = left.output($('history').checked), yr = right.output($('history').checked);
+  const shapes = [deformed(yl, 1), deformed(yr, -1)];
+  const vmax = Math.max(10, ...shapes[0].map(v => v.mm), ...shapes[1].map(v => v.mm));
+  draw.range = draw.range ? Math.max(vmax, draw.range * 0.995) : vmax;
+
+  const faces = [];
+  const add = (verts, quads, isTorso, side) => {
+    const pts = verts.map(v => view(v.p));
+    for (const q of quads) {
+      const [a, b, c, d] = q.map(k => pts[k]);
+      const e1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], e2 = [d[0] - b[0], d[1] - b[1], d[2] - b[2]];
+      const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+      const len = Math.hypot(...n) || 1;
+      const sign = side < 0 ? -1 : 1; // 鏡映側は頂点の巻きが逆
+      const light = Math.max(0, sign * (0.35 * n[0] + 0.5 * n[1] + 0.8 * n[2]) / len);
+      const shade = 0.55 + 0.45 * light;
+      let color;
+      if (isTorso) color = dark ? [72, 72, 78] : [196, 196, 190];
+      else if (contour) color = colormap(q.reduce((s, k) => s + verts[k].mm, 0) / 4 / draw.range);
+      else color = [205, 165, 148];
+      faces.push({
+        depth: (a[2] + b[2] + c[2] + d[2]) / 4 - (isTorso ? 0.005 : 0),
+        pts: [a, b, c, d].map(screen),
+        color: `rgb(${color.map(v => Math.round(v * shade)).join(',')})`
+      });
+    }
+  };
+  add(TORSO.verts, TORSO.quads, true, 1);
+  add(shapes[0], QUADS, false, 1);
+  add(shapes[1], QUADS, false, -1);
+  faces.sort((a, b) => a.depth - b.depth);
+  for (const f of faces) {
+    ctx.beginPath();
+    f.pts.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p)));
+    ctx.closePath();
+    ctx.fillStyle = f.color;
+    ctx.fill();
+    ctx.strokeStyle = f.color;
+    ctx.stroke();
+  }
+  if ($('dots').checked) {
+    ctx.fillStyle = dark ? '#fff' : '#000';
+    for (const [y, side] of [[yl, 1], [yr, -1]]) {
+      surface.points.forEach((p, j) => {
+        const [x, v] = screen(view([side * (BASE_CENTER[0] + p[0] + y[3 * j] / 1000), p[1] + y[3 * j + 1] / 1000, p[2] + y[3 * j + 2] / 1000 + 0.001]));
+        ctx.fillRect(x - 1.5, v - 1.5, 3, 3);
+      });
+    }
+  }
+  if (contour) {
+    for (let i = 0; i < 100; i++) {
+      ctx.fillStyle = `rgb(${colormap(i / 99).map(Math.round).join(',')})`;
+      ctx.fillRect(12 + i, height - 22, 1.5, 8);
+    }
+    ctx.fillStyle = dark ? '#ccc' : '#444';
+    ctx.font = '11px system-ui';
+    ctx.fillText(`変位 0 – ${draw.range.toFixed(0)} mm`, 12, height - 28);
+  }
+  if (playing) trace.push([t, yl[3 * N3 + 1], yr[3 * N3 + 1]]);
+}
+
+function chart() {
+  const canvas = $('chart'), ctx = fit(canvas);
+  const width = canvas.clientWidth, height = canvas.clientHeight, span = 4;
+  ctx.clearRect(0, 0, width, height);
+  while (trace.length && trace[0][0] < t - span) trace.shift();
+  const peak = Math.max(10, ...trace.map(r => Math.max(Math.abs(r[1]), Math.abs(r[2]))));
+  const Y = v => height / 2 - v / peak * (height / 2 - 14);
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  ctx.strokeStyle = dark ? '#3a3a3e' : '#d8d8d2';
+  ctx.beginPath(); ctx.moveTo(0, height / 2); ctx.lineTo(width, height / 2); ctx.stroke();
+  for (const [k, color] of [[1, dark ? '#6ea8ff' : '#2a6fdb'], [2, '#d9822b']]) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    trace.forEach((r, i) => {
+      const x = width - (t - r[0]) / span * width;
+      if (i) ctx.lineTo(x, Y(r[k])); else ctx.moveTo(x, Y(r[k]));
+    });
+    ctx.stroke();
+  }
+  ctx.fillStyle = dark ? '#a0a09a' : '#66665f';
+  ctx.font = '11px system-ui';
+  ctx.fillText(`先端の上下変位 ±${peak.toFixed(0)} mm (青: 左 / 橙: 右)`, 8, 12);
+  if (trace.length) {
+    const ys = trace.map(r => r[1]);
+    $('stats').textContent = `左先端の上下幅 (直近4秒): ${(Math.max(...ys) - Math.min(...ys)).toFixed(1)} mm`;
+  }
+}
+
+// ---- 操作 ---------------------------------------------------------------
+function sync() {
+  ui.volume = +$('volume').value;
+  ui.garment = $('garment').value;
+  $('volumeOut').textContent = `${ui.volume.toFixed(0)} mL`;
+  $('speedOut').textContent = `×${(+$('speed').value).toFixed(2)}`;
+}
+$('volume').addEventListener('input', () => { sync(); rebuild(); trace.length = 0; });
+$('garment').addEventListener('change', () => { sync(); rebuild(); trace.length = 0; });
+$('speed').addEventListener('input', sync);
+$('motion').addEventListener('change', () => {
+  ui.motion = $('motion').value;
+  t = 0;
+  trace.length = 0;
+  for (const k of ['pos', 'vel', 'acc', 'target']) hand[k] = [0, 0, 0];
+});
+$('play').addEventListener('click', () => {
+  playing = !playing;
+  $('play').textContent = playing ? '一時停止' : '再生';
+});
+for (const button of document.querySelectorAll('[data-yaw]')) {
+  button.addEventListener('click', () => { camera = { yaw: button.dataset.yaw * Math.PI / 180, pitch: 0.08 }; });
+}
+let dragging = null;
+$('view').addEventListener('pointerdown', e => {
+  dragging = { x: e.clientX, y: e.clientY, target: [...hand.target] };
+  $('view').setPointerCapture(e.pointerId);
+});
+$('view').addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
+  if (ui.motion === 'drag') {
+    const k = 0.4 / $('view').clientWidth, clamp = v => Math.max(-0.12, Math.min(0.12, v));
+    hand.target = [clamp(dragging.target[0] + dx * k * Math.cos(camera.yaw)), clamp(dragging.target[1] - dy * k), clamp(dragging.target[2] - dx * k * Math.sin(camera.yaw))];
+  } else {
+    camera.yaw += dx * 0.01;
+    camera.pitch = Math.max(-1, Math.min(1, camera.pitch + dy * 0.01));
+    dragging.x = e.clientX;
+    dragging.y = e.clientY;
+  }
+});
+$('view').addEventListener('pointerup', () => { dragging = null; });
+$('view').addEventListener('pointercancel', () => { dragging = null; });
+
+let previous = null;
+function frame(now) {
+  const elapsed = previous === null ? 0 : Math.min(0.05, (now - previous) / 1000);
+  previous = now;
+  if (playing) advance(elapsed * +$('speed').value);
+  draw();
+  chart();
+  requestAnimationFrame(frame);
+}
+
+sync();
+rebuild();
+window.chest = { advance, get t() { return t; }, left: () => left.output(), ui };
+requestAnimationFrame(frame);

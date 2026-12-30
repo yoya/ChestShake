@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChestShake — 低次元式による胸部揺れシミュレーター</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f5f5f3; --fg: #1c1c1a; --sub: #66665f; --panel: #fff; --line: #d8d8d2; --accent: #2a6fdb; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161618; --fg: #ececea; --sub: #a0a09a; --panel: #202023; --line: #3a3a3e; --accent: #6ea8ff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; max-width: 1100px; margin: 0 auto; padding: 12px; }
+  @media (max-width: 760px) { main { grid-template-columns: minmax(0, 1fr); } }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p.note { margin: 0; color: var(--sub); font-size: 12px; }
+  header { grid-column: 1 / -1; }
+  canvas { display: block; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; touch-action: none; }
+  #view { aspect-ratio: 4 / 3; cursor: grab; }
+  #chart { height: 130px; margin-top: 8px; }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; align-self: start; }
+  label { display: block; margin-bottom: 10px; }
+  label.check { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
+  select, input[type=range], button { width: 100%; font: inherit; }
+  .views { display: flex; gap: 4px; margin: 8px 0; }
+  .views button { flex: 1; }
+  output { float: right; font-variant-numeric: tabular-nums; color: var(--sub); }
+  #error { color: #c0392b; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>低次元式による胸部揺れシミュレーター</h1>
+    <p class="note">成人モデル。係数は本実装の簡易 FEM から同定したもので、元論文の係数でも実測値でもありません。</p>
+    <p id="error"></p>
+  </header>
+  <section>
+    <canvas id="view" aria-label="胸郭と左右の胸部の3D表示"></canvas>
+    <canvas id="chart" aria-label="先端の上下変位の時系列"></canvas>
+  </section>
+  <aside>
+    <label>体積 (片側) <output id="volumeOut"></output>
+      <input id="volume" type="range" min="100" max="984.55" step="1" value="400"></label>
+    <label>着衣
+      <select id="garment">
+        <option value="bare">なし</option><option value="bra">ブラジャー</option>
+        <option value="sports">スポーツブラ</option><option value="bikini">ビキニ</option>
+      </select></label>
+    <label>動作
+      <select id="motion">
+        <option value="run">走行</option><option value="walk">歩行</option><option value="hop">跳躍</option>
+        <option value="dance">ダンス</option><option value="shake">揺さぶり</option><option value="bend">前屈</option>
+        <option value="twist">ひねり</option><option value="squat">スクワット</option><option value="impact">衝撃</option>
+        <option value="sway">左右・前後</option><option value="random">ランダム</option>
+        <option value="drag">手で動かす (画面をドラッグ)</option>
+      </select></label>
+    <label>再生速度 <output id="speedOut"></output>
+      <input id="speed" type="range" min="0.1" max="1" step="0.05" value="1"></label>
+    <label class="check"><input id="contour" type="checkbox" checked>変位の色分け</label>
+    <label class="check"><input id="history" type="checkbox" checked>履歴補正 (式3)</label>
+    <label class="check"><input id="body" type="checkbox" checked>胸郭の動きを表示</label>
+    <label class="check"><input id="dots" type="checkbox">評価点19点</label>
+    <div class="views">
+      <button data-yaw="0">正面</button><button data-yaw="40">斜め</button><button data-yaw="90">側面</button>
+    </div>
+    <button id="play">一時停止</button>
+    <p class="note" id="stats"></p>
+  </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
