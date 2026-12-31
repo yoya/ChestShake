@@ -1,10 +1,11 @@
-// 全36条件 (9体積 × 4着衣) の FEM を動かし、out/fem.bin に保存する。
+// 全108条件 (9体積 × 4着衣 × 3段階の張り) の FEM を動かし、out/fem.bin に保存する (12並列で2時間以上)。
 // 1本ごとに out/cache/ へ保存するので、中断しても同じコマンドで続きから計算する。
 //     node tools/generate.mjs
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { deserialize, serialize } from 'node:v8';
-import { GARMENTS, VOLUMES } from '../sim/lib/geometry.js';
+import { GARMENTS, TENSIONS, VOLUMES } from '../sim/lib/geometry.js';
+import { conditionKey } from '../sim/lib/model.js';
 import { createPool, rng } from './pool.mjs';
 
 export const FIT = { walk: 2.6, run: 2.7, bend: 3.0, twist: 2.8, squat: 3.2, impact: 2.8, sway: 3.0, shake: 3.2, tumble: 3.5 };
@@ -21,10 +22,15 @@ function material(volume) {
 }
 
 const jobs = [];
-for (const volume of VOLUMES) {
-  for (const garment of GARMENTS) {
-    for (const [motion, duration] of Object.entries({ ...FIT, ...EVAL })) {
-      jobs.push({ volume, garment, motion, duration, rim: params.rim, spec: params.garments[garment], ...material(volume) });
+for (const tension of TENSIONS) {
+  // 張りは組織・皮膚・周縁の硬さを 0.5〜2 倍にする。粘性は減衰比がほぼ保たれるよう平方根で追従させる
+  const scale = 2 ** (2 * tension - 1);
+  for (const volume of VOLUMES) {
+    const { stiff, visc } = material(volume);
+    for (const garment of GARMENTS) {
+      for (const [motion, duration] of Object.entries({ ...FIT, ...EVAL })) {
+        jobs.push({ volume, garment, tension, motion, duration, rim: params.rim * scale, spec: params.garments[garment], stiff: stiff * scale, visc: visc * Math.sqrt(scale) });
+      }
     }
   }
 }
@@ -60,9 +66,9 @@ await pool.close();
 
 const data = {};
 jobs.forEach((job, i) => {
-  const r = results[i], key = `${job.volume}_${job.garment}`;
+  const r = results[i], key = conditionKey(job.volume, job.garment, job.tension);
   if (r.error) throw new Error(`${key} ${job.motion}: ${r.error}`);
-  data[key] ??= { volume: job.volume, garment: job.garment, x0: r.x0, motions: {} };
+  data[key] ??= { volume: job.volume, garment: job.garment, tension: job.tension, x0: r.x0, motions: {} };
   data[key].motions[job.motion] = { y: r.y, snaps: r.snaps, minJ: r.minJ, duration: job.duration };
 });
 writeFileSync(new URL('../out/fem.bin', import.meta.url), serialize({ fit: Object.keys(FIT), eval: Object.keys(EVAL), data }));

@@ -36,7 +36,7 @@ function amplitude(y, from) {
 }
 
 export function measure(job) {
-  const mesh = makeBreast(job.volume);
+  const mesh = makeBreast(job.volume, job.tension);
   const fem = createFem(mesh, job);
   const { x: x0 } = equilibrium(fem, 0.8);
   const f = frequency(fem, mesh, x0);
@@ -47,7 +47,7 @@ export function measure(job) {
 
 /** 同定用: 1条件・1動作の 19点の時系列と、表面節点の静止形状・変位。 */
 export function record(job) {
-  const mesh = makeBreast(job.volume);
+  const mesh = makeBreast(job.volume, job.tension);
   const fem = createFem(mesh, job);
   const { x: x0 } = equilibrium(fem, 0.8);
   const res = simulate(fem, x0, tabulate((t, o) => inputs(job.motion, t, o), job.duration));

@@ -272,7 +272,8 @@ export function createFem(mesh, params) {
   // 陽解法の安定限界は最薄の要素厚の2乗にほぼ比例した (100〜985 mL の静止計算で確認した経験則)。
   // 5 ms を割り切る刻みにする。
   const h2 = mesh.layer * mesh.layer;
-  const limit = Math.min(MAX_DT, 9 * h2, 0.4 * M.rho * h2 / (4 * eta));
+  // 標準より硬くする (張りが強い) ときは、硬さに反比例して刻みを細かくする
+  const limit = Math.min(MAX_DT, 9 * h2, 0.4 * M.rho * h2 / (4 * eta)) * Math.min(1, 1.6 / params.stiff);
   const dt = 5e-3 / Math.ceil(5e-3 / limit);
 
   /** 1ステップ (fem.dt 秒)。input は motion.js の11成分。damp は質量比例の追加減衰 [1/s]。 */

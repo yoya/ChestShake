@@ -7,7 +7,7 @@ import { G, inputsFrom, mirror, pose, rotation } from './lib/motion.js';
 const $ = id => document.getElementById(id);
 const coefficients = createModel(model);
 
-const ui = { volume: 400, garment: 'bare', motion: 'run' };
+const ui = { volume: 400, tension: 0.5, garment: 'bare', motion: 'run' };
 let coef, left, right, surface, shown, cos, sin;
 let t = 0, playing = true, camera = { yaw: 40 * Math.PI / 180, pitch: 0.08 };
 const trace = [];
@@ -32,7 +32,7 @@ const turn = d => [cos * d[0] + sin * d[2], d[1], cos * d[2] - sin * d[0]];
  * 内側の縁を支点に外へ向ける。動きの計算には影響しない。
  */
 function place(rest) {
-  const form = makeBreast(ui.volume);
+  const form = makeBreast(ui.volume, ui.tension);
   const half = Math.max(...form.skin.map(id => form.nodes[3 * id])), edge = form.layer * NZ;
   cos = Math.cos(OUTWARD);
   sin = Math.sin(OUTWARD);
@@ -48,7 +48,7 @@ function place(rest) {
 }
 
 function rebuild() {
-  coef = coefficients(ui.volume, ui.garment);
+  coef = coefficients(ui.volume, ui.garment, ui.tension);
   left ??= createBreast(coef);
   right ??= createBreast(coef);
   left.setCoefficients(coef);
@@ -264,11 +264,14 @@ function chart() {
 // ---- 操作 ---------------------------------------------------------------
 function sync() {
   ui.volume = +$('volume').value;
+  ui.tension = +$('tension').value;
   ui.garment = $('garment').value;
   $('volumeOut').textContent = `${ui.volume.toFixed(0)} mL`;
+  $('tensionOut').textContent = `${Math.round(100 * ui.tension)}% ${ui.tension < 0.35 ? 'まるみ' : ui.tension > 0.65 ? '張り' : '標準'}`;
   $('speedOut').textContent = `×${(+$('speed').value).toFixed(2)}`;
 }
 $('volume').addEventListener('input', () => { sync(); rebuild(); trace.length = 0; });
+$('tension').addEventListener('input', () => { sync(); rebuild(); trace.length = 0; });
 $('garment').addEventListener('change', () => { sync(); rebuild(); trace.length = 0; });
 $('speed').addEventListener('input', sync);
 $('motion').addEventListener('change', () => {

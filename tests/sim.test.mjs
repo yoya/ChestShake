@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import model from '../sim/data/model.js';
 import { createBreast, createModel } from '../sim/lib/breast.js';
 import { eigenSymmetric, rbfWeights, SUBSTEP } from '../sim/lib/formula.js';
-import { GARMENTS, makeBreast, N3, VOLUMES } from '../sim/lib/geometry.js';
+import { GARMENTS, makeBreast, N3, TENSIONS, VOLUMES } from '../sim/lib/geometry.js';
 import { inputs, mirror, MOTIONS, REST } from '../sim/lib/motion.js';
 
 const coefficients = createModel(model);
@@ -23,13 +23,15 @@ const n3Range = out => {
   return Math.max(...y) - Math.min(...y);
 };
 
-test('全36条件の係数があり、K と C は正定値', () => {
-  for (const volume of VOLUMES) {
-    for (const garment of GARMENTS) {
-      const c = coefficients(volume, garment);
-      for (const key of ['K', 'C']) {
-        const { values } = eigenSymmetric(c[key], 5);
-        assert.ok(Math.min(...values) > 0, `${volume} ${garment} ${key}: ${values}`);
+test('全108条件の係数があり、K と C は正定値', () => {
+  for (const tension of TENSIONS) {
+    for (const volume of VOLUMES) {
+      for (const garment of GARMENTS) {
+        const c = coefficients(volume, garment, tension);
+        for (const key of ['K', 'C']) {
+          const { values } = eigenSymmetric(c[key], 5);
+          assert.ok(Math.min(...values) > 0, `${volume} ${garment} ${tension} ${key}: ${values}`);
+        }
       }
     }
   }
@@ -45,10 +47,12 @@ test('静止していれば変位は 0 のまま', () => {
 test('全動作・全条件で発散せず、変位は 150 mm 未満', () => {
   for (const volume of [100, 400, 743.54, 984.55]) {
     for (const garment of GARMENTS) {
-      const coef = coefficients(volume, garment);
-      for (const name of MOTIONS) {
-        for (const o of run(coef, t => inputs(name, t), 6)) {
-          assert.ok(o.every(v => Number.isFinite(v) && Math.abs(v) < 150), `${volume} ${garment} ${name}`);
+      for (const tension of TENSIONS) {
+        const coef = coefficients(volume, garment, tension);
+        for (const name of MOTIONS) {
+          for (const o of run(coef, t => inputs(name, t), 6)) {
+            assert.ok(o.every(v => Number.isFinite(v) && Math.abs(v) < 150), `${volume} ${garment} ${tension} ${name}`);
+          }
         }
       }
     }
@@ -68,11 +72,30 @@ test('走行の先端の上下幅は、着衣なし > ブラ、大 > 小', () =>
   assert.ok(at(743.54, 'bare') > at(200, 'bare'));
 });
 
+test('走行の先端の上下幅は、張りが強いほど小さい', () => {
+  for (const volume of [200, 400, 743.54]) {
+    const [soft, standard, firm] = TENSIONS.map(s => n3Range(run(coefficients(volume, 'bare', s), t => inputs('run', t), 2.7).slice(280)));
+    assert.ok(soft > standard && standard > firm, `${volume}: ${soft} ${standard} ${firm}`);
+  }
+});
+
+test('張りの補間は表の値の近くで連続', () => {
+  for (const tension of [0, 0.5, 1]) {
+    const a = coefficients(400, 'bare', tension), b = coefficients(400, 'bare', Math.abs(tension - 1e-5));
+    for (const key of ['K', 'C', 'B', 'theta', 'x0']) {
+      const scale = Math.max(...a[key].map(Math.abs));
+      a[key].forEach((v, i) => assert.ok(Math.abs(v - b[key][i]) < 1e-3 * scale, `${tension} ${key}[${i}]`));
+    }
+  }
+});
+
 test('左右の胸は静止時に重ならず、間隔は 45 mm 以下', () => {
-  for (const volume of VOLUMES) {
-    const mesh = makeBreast(volume);
-    const gap = 2000 * (mesh.center[0] - Math.max(...mesh.skin.map(id => mesh.nodes[3 * id])));
-    assert.ok(gap > 0 && gap < 45, `${volume}: ${gap}`);
+  for (const tension of TENSIONS) {
+    for (const volume of VOLUMES) {
+      const mesh = makeBreast(volume, tension);
+      const gap = 2000 * (mesh.center[0] - Math.max(...mesh.skin.map(id => mesh.nodes[3 * id])));
+      assert.ok(gap > 0 && gap < 45, `${volume} ${tension}: ${gap}`);
+    }
   }
 });
 
@@ -97,8 +120,8 @@ test('線形 RBF は中心の値を再現する', () => {
 });
 
 test('メッシュの体積は指定値と一致する', () => {
-  for (const volume of VOLUMES) {
-    const mesh = makeBreast(volume);
+  for (const [volume, tension] of VOLUMES.flatMap(v => TENSIONS.map(s => [v, s]))) {
+    const mesh = makeBreast(volume, tension);
     let v = 0;
     for (let k = 0; k < mesh.tris.length; k += 3) {
       const [a, b, c] = [0, 1, 2].map(i => mesh.tris[k + i]);
@@ -107,7 +130,7 @@ test('メッシュの体積は指定値と一致する', () => {
       const area = 0.5 * ((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]));
       v += area * (p[2] + q[2] + r[2]) / 3;
     }
-    // 12分割の面は連続形状より約2.6%小さい
-    assert.ok(Math.abs(v * 1e6 - volume) / volume < 0.03, `${volume}: ${v * 1e6}`);
+    // 12分割の面は連続形状より小さい (張り0で3.5%、標準で2.6%、張り100%で1.5%)
+    assert.ok(Math.abs(v * 1e6 - volume) / volume < 0.04, `${volume}: ${v * 1e6}`);
   }
 });

@@ -356,7 +356,7 @@ export function fitCondition({ cond, V, fit, evaluate, lambda = 0.03 }) {
   // r0: 表面節点の平均 z の半分を底面中心に足す
   let z = 0;
   for (let i = 2; i < cond.x0.length; i += 3) z += cond.x0[i];
-  const { center } = makeBreast(cond.volume);
+  const { center } = makeBreast(cond.volume, cond.tension);
   const r0 = Float64Array.from([center[0], center[1], center[2] + z / (cond.x0.length / 3) / 2]);
 
   const thresholds = DIRS.map(dir => {

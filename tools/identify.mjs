@@ -1,10 +1,10 @@
-// out/fem.bin から全36条件の5自由度式を同定し、sim/data/model.js と out/report.json を書く。
+// out/fem.bin から全108条件の5自由度式を同定し、sim/data/model.js と out/report.json を書く。
 //     node tools/identify.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 import { deserialize } from 'node:v8';
-import { GARMENTS, VOLUMES } from '../sim/lib/geometry.js';
+import { GARMENTS, TENSIONS, VOLUMES } from '../sim/lib/geometry.js';
 import { eigenSymmetric, NQ, NY } from '../sim/lib/formula.js';
-import { encode } from '../sim/lib/model.js';
+import { conditionKey, encode } from '../sim/lib/model.js';
 import { createPool } from './pool.mjs';
 
 const { fit, eval: evaluate, data } = deserialize(readFileSync(new URL('../out/fem.bin', import.meta.url)));
@@ -27,7 +27,7 @@ const total = eig.values.reduce((s, v) => s + v, 0);
 const explained = order.slice(0, NQ).reduce((s, k) => s + eig.values[k], 0) / total;
 console.log(`5主成分の寄与率 ${(100 * explained).toFixed(1)}%`);
 
-const jobs = VOLUMES.flatMap(volume => GARMENTS.map(garment => ({ cond: data[`${volume}_${garment}`], V, fit, evaluate })));
+const jobs = TENSIONS.flatMap(tension => VOLUMES.flatMap(volume => GARMENTS.map(garment => ({ cond: data[conditionKey(volume, garment, tension)], V, fit, evaluate }))));
 const pool = createPool(new URL('./fit.mjs', import.meta.url), 'fitCondition');
 const results = await pool.map(jobs);
 await pool.close();
@@ -37,7 +37,7 @@ const report = { explained, conditions: {} };
 const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
 results.forEach((r, i) => {
   if (r.error) throw new Error(r.error);
-  const { volume, garment, x0 } = jobs[i].cond, key = `${volume}_${garment}`;
+  const { volume, garment, tension, x0 } = jobs[i].cond, key = conditionKey(volume, garment, tension);
   model.conditions[key] = encode({ ...r.coef, x0 });
   report.conditions[key] = { lambda: r.lambda, beta: r.beta, motions: r.report };
   const sum = (names, stage, field) => mean(names.map(n => r.report[n][stage][field])).toFixed(2);

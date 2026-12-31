@@ -2,6 +2,9 @@
 const FIELDS = [['K', 25], ['C', 25], ['B', 15], ['E', 15], ['N', 30], ['P', 5], ['n', 60], ['b', 12], ['d', 12], ['r0', 3], ['theta', 57 * 31], ['clip', 19], ['x0', 3 * 169]];
 const W_LENGTH = 57 * 196;
 
+/** 係数表のキー。標準の張りは接尾辞なし。 */
+export const conditionKey = (volume, garment, tension = 0.5) => `${volume}_${garment}${tension === 0.5 ? '' : `_${tension}`}`;
+
 const bytes = base64 => Uint8Array.from(atob(base64), c => c.charCodeAt(0));
 const base64 = array => {
   const u8 = new Uint8Array(array.buffer);
