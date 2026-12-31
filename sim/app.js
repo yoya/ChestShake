@@ -21,9 +21,23 @@ for (let j = 0; j <= NS; j += 3) {
   for (let i = 0; i <= NS; i += 3) if (i === 0 || j === 0 || i === NS || j === NS) anchors.push(skinIndex.get(nodeId(i, j, NZ)));
 }
 
+const MIDLINE = 0.0003; // 左右はこの面で接し、重ならない [m]
 /** 胸壁の表示面の奥行き [m] */
 const torsoZ = (x, y) => -0.004 - 0.07 * (x / 0.175) ** 4 - 0.01 * ((y + 0.005) / 0.17) ** 2;
-const OUTWARD = 12 * Math.PI / 180; // 体の丸みに沿って左右を外へ向ける角度
+
+// 体積に応じた表示の形。大きいほど中央が詰まり、横と縦へ広がる
+const SIZES = [100, 400, 600, 985];         // mL
+const INNER = [0.018, 0.016, 0.004, -0.008];  // 内側の端の位置 [m]。負の分は中央で押し合って平らになる
+const SPREAD = [0, 0.08, 0.14, 0.24];       // 横の拡大率の増分
+const OUTWARD = [12, 10, 8, 5];             // 体の丸みに沿って左右を外へ向ける角度 [度]
+
+/** 表の値を log(体積) で折れ線補間する。 */
+function bySize(table) {
+  let i = 0;
+  while (i < SIZES.length - 2 && ui.volume > SIZES[i + 1]) i++;
+  const a = Math.max(0, Math.min(1, Math.log(ui.volume / SIZES[i]) / Math.log(SIZES[i + 1] / SIZES[i])));
+  return (1 - a) * table[i] + a * table[i + 1];
+}
 
 /** 胸ローカルの変位を外向きの角度だけ回す。 */
 const turn = d => [cos * d[0] + sin * d[2], d[1], cos * d[2] - sin * d[0]];
@@ -41,23 +55,30 @@ function sculpt(x, y, z, t, top, half) {
 
 /**
  * FEM の静止形状を表示用の左胸の位置へ置く。輪郭を丸くし、周縁は胸壁へなじませて、
- * 内側の縁を支点に外へ向ける。動きの計算には影響しない。
+ * 内側の縁を支点に外へ向けたあと、体積に応じて中央へ寄せて広げる。動きの計算には影響しない。
  */
 function place(rest) {
   const form = makeBreast(ui.volume, ui.tension);
   const half = Math.max(...form.skin.map(id => form.nodes[3 * id])), edge = form.layer * NZ;
-  cos = Math.cos(OUTWARD);
-  sin = Math.sin(OUTWARD);
+  const angle = bySize(OUTWARD) * Math.PI / 180;
+  cos = Math.cos(angle);
+  sin = Math.sin(angle);
   const top = Math.max(...rest.map(p => p[2]));
-  return rest.map((p, k) => {
+  const placed = rest.map((p, k) => {
     const [s, t] = form.st[form.skin[k]];
     const x = p[0] * Math.sqrt((1 - t * t / 2) / (1 - 0.4 * t * t));
     const y = p[1] * Math.sqrt((1 - s * s / 2) / (1 - 0.4 * s * s));
     const [X0, Y0, Z0] = sculpt(x, y, p[2] - edge * Math.max(Math.abs(s), Math.abs(t)) ** 4, t, top, half);
     const q = turn([X0, Y0, Z0]);
-    const X = form.center[0] + q[0];
+    return { p: [form.center[0] + q[0], q[1], q[2] - half * sin], high: p[2] > 0.3 * top };
+  });
+  // 内側の端はふくらみの部分で測る (胸壁ぎわの縁ではなく、ふくらみ同士が接するように)
+  const edgeX = Math.min(...placed.filter(v => v.high).map(v => v.p[0]));
+  const spread = bySize(SPREAD) * (1.25 - 0.5 * ui.tension); // 張りがあるほど形を保って広がりにくい
+  return placed.map(({ p }) => {
+    const X = Math.max(MIDLINE, bySize(INNER) + (p[0] - edgeX) * (1 + spread)), Y = p[1] * (1 + 0.3 * spread);
     // 縁が胸壁の表示面より奥に沈むと、側面が黒い欠けに見える
-    return [X, q[1], Math.max(q[2] - half * sin, torsoZ(X, q[1]) - 0.001)];
+    return [X, Y, Math.max(p[2], torsoZ(X, Y) - 0.001)];
   });
 }
 
@@ -126,7 +147,7 @@ function deformed(y, side) {
     const w = surface.weights[k], d = [0, 0, 0];
     for (let j = 0; j < 19; j++) for (let i = 0; i < 3; i++) d[i] += w[j] * y[3 * j + i];
     const u = turn(d);
-    const x = p[0] + u[0] / 1000, y1 = p[1] + u[1] / 1000;
+    const x = Math.max(MIDLINE, p[0] + u[0] / 1000), y1 = p[1] + u[1] / 1000;
     return {
       p: [side * x, y1, Math.max(p[2] + u[2] / 1000, torsoZ(x, y1) - 0.001)],
       mm: Math.hypot(...d)
