@@ -1,7 +1,7 @@
 import model from './data/model.js';
 import { createBreast, createModel } from './lib/breast.js';
 import { rbfWeights, SUBSTEP } from './lib/formula.js';
-import { makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
+import { bilinear, makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
 import { createLocal } from './lib/local.js';
 import { G, inputsFrom, mirror, pose, rotation } from './lib/motion.js';
 
@@ -36,6 +36,9 @@ const DEPTH = [0.55, 0.9, 1, 1];
 const SKIRT = [1.7, 1.15, 1, 1];
 // 底面を横長にする倍率 (横, 縦)。FEM の底面は縦横が同じなので、高さ÷幅が約 0.8 になるよう直す
 const WIDE = 1.08, SHORT = 0.9;
+
+// 乳頭の目印を置く面座標 t (下縁 -1 〜 上縁 1)。張り 0, 0.5, 1 の順。張りが弱いほど低く下向き、強いほど高く上向きになる
+const NIPPLE_T = [-0.45, -0.15, 0.15];
 
 /** 表の値を log(体積) で折れ線補間する。 */
 function bySize(table) {
@@ -250,6 +253,38 @@ function draw() {
   add(TORSO.verts, TORSO.quads, true, 1);
   add(shapes[0], QUADS, false, 1);
   add(shapes[1], QUADS, false, -1);
+  if ($('nipple').checked) {
+    const u2 = 2 * ui.tension, i = Math.min(1, Math.floor(u2));
+    const tn = NIPPLE_T[i] + (u2 - i) * (NIPPLE_T[i + 1] - NIPPLE_T[i]);
+    const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    for (const [shape, side] of [[shapes[0], 1], [shapes[1], -1]]) {
+      // 変形後の表面の点と向きから、小さな円錐を立てる
+      const at = (s, t) => {
+        const b = bilinear(s, t);
+        return [0, 1, 2].map(k => b.ids.reduce((sum, id, m) => sum + b.w[m] * shape[skinIndex.get(id)].p[k], 0));
+      };
+      const du = at(0.12, tn).map((v, k) => v - at(-0.12, tn)[k]), dv = at(0, tn + 0.12).map((v, k) => v - at(0, tn - 0.12)[k]);
+      const normal = unit(cross(du, dv)).map(v => side * v), e1 = unit(du), e2 = cross(normal, e1);
+      const base = at(0, tn).map((v, k) => v + 0.0005 * normal[k]);
+      if (view(base.map((v, k) => v + normal[k]))[2] - view(base)[2] < -0.4) continue; // 裏側は描かない
+      const tip = view(base.map((v, k) => v + 0.008 * normal[k]));
+      const ring = Array.from({ length: 10 }, (_, m) => {
+        const a = 2 * Math.PI * m / 10;
+        return view(base.map((v, k) => v + 0.0065 * (Math.cos(a) * e1[k] + Math.sin(a) * e2[k])));
+      });
+      ring.forEach((p, m) => {
+        const q = ring[(m + 1) % ring.length];
+        const n = unit(cross(q.map((v, k) => v - p[k]), tip.map((v, k) => v - p[k])));
+        const shade = 0.55 + 0.6 * Math.max(0, 0.3 * n[0] + 0.7 * n[1] + 0.65 * n[2]);
+        faces.push({
+          depth: (p[2] + q[2] + tip[2]) / 3 + 0.015, // 下の面に埋もれないよう手前に寄せる
+          pts: [p, q, tip].map(screen),
+          color: `rgb(${[158, 92, 84].map(v => Math.round(v * shade)).join(',')})`
+        });
+      });
+    }
+  }
   faces.sort((a, b) => a.depth - b.depth);
   for (const f of faces) {
     ctx.beginPath();
