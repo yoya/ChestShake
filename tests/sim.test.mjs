@@ -68,6 +68,14 @@ test('走行の先端の上下幅は、着衣なし > ブラ、大 > 小', () =>
   assert.ok(at(743.54, 'bare') > at(200, 'bare'));
 });
 
+test('左右の胸は静止時に重ならず、間隔は 45 mm 以下', () => {
+  for (const volume of VOLUMES) {
+    const mesh = makeBreast(volume);
+    const gap = 2000 * (mesh.center[0] - Math.max(...mesh.skin.map(id => mesh.nodes[3 * id])));
+    assert.ok(gap > 0 && gap < 45, `${volume}: ${gap}`);
+  }
+});
+
 test('体積の補間は表の値の近くで連続', () => {
   const a = coefficients(400, 'bare'), b = coefficients(400.01, 'bare');
   for (const key of ['K', 'C', 'B', 'theta']) {

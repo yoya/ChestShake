@@ -1,8 +1,6 @@
 // 成人の左胸を想定した六面体メッシュ。胸壁は z = 0 の平面、(0,0) が底面の中心。
 export const VOLUMES = [100, 200, 300, 400, 534.21, 635.07, 743.54, 859.93, 984.55]; // mL
 export const GARMENTS = ['bare', 'bra', 'sports', 'bikini'];
-/** 胸郭座標の原点 (胸の正中) から底面中心まで [m] */
-export const BASE_CENTER = [0.085, 0, 0];
 export const NS = 12; // 面内の分割数
 export const NZ = 3;  // 厚み方向の分割数
 
@@ -96,5 +94,7 @@ export function makeBreast(volumeMl) {
   });
   const skin = [];
   for (let j = 0; j <= NS; j++) for (let i = 0; i <= NS; i++) skin.push(nodeId(i, j, NZ));
-  return { volume: volumeMl, skin, scale: k, layer: BASE.h0 * k / NZ, nodes, fixed, st, rim, hexes: Int32Array.from(hexes), tris: Int32Array.from(tris), points };
+  // 胸郭座標の原点 (胸の正中) から底面中心まで [m]。内側の間隔が体に近くなるよう大きさに合わせる
+  const center = [0.035 + 0.55 * BASE.a * k, 0, 0];
+  return { volume: volumeMl, center, skin, scale: k, layer: BASE.h0 * k / NZ, nodes, fixed, st, rim, hexes: Int32Array.from(hexes), tris: Int32Array.from(tris), points };
 }

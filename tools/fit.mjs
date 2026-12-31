@@ -1,5 +1,5 @@
 // 1条件ぶんの3段階同定: ① 5自由度の力学 → ② 19点への基本写像 y0 → ③ 履歴補正 W。
-import { BASE_CENTER, N3 } from '../sim/lib/geometry.js';
+import { makeBreast, N3 } from '../sim/lib/geometry.js';
 import { inputs } from '../sim/lib/motion.js';
 import {
   baseFeatures, baseOutput, correct, createHistory, createOscillator, eigenSymmetric,
@@ -356,7 +356,8 @@ export function fitCondition({ cond, V, fit, evaluate, lambda = 0.03 }) {
   // r0: 表面節点の平均 z の半分を底面中心に足す
   let z = 0;
   for (let i = 2; i < cond.x0.length; i += 3) z += cond.x0[i];
-  const r0 = Float64Array.from([BASE_CENTER[0], BASE_CENTER[1], BASE_CENTER[2] + z / (cond.x0.length / 3) / 2]);
+  const { center } = makeBreast(cond.volume);
+  const r0 = Float64Array.from([center[0], center[1], center[2] + z / (cond.x0.length / 3) / 2]);
 
   const thresholds = DIRS.map(dir => {
     const xs = [];

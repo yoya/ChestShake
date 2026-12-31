@@ -1,14 +1,14 @@
 import model from './data/model.js';
 import { createBreast, createModel } from './lib/breast.js';
 import { rbfWeights, SUBSTEP } from './lib/formula.js';
-import { BASE_CENTER, makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
+import { makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
 import { G, inputsFrom, mirror, pose, rotation } from './lib/motion.js';
 
 const $ = id => document.getElementById(id);
 const coefficients = createModel(model);
 
 const ui = { volume: 400, garment: 'bare', motion: 'run' };
-let coef, left, right, surface, rest;
+let coef, left, right, surface, shown, cos, sin;
 let t = 0, playing = true, camera = { yaw: 40 * Math.PI / 180, pitch: 0.08 };
 const trace = [];
 
@@ -20,15 +20,44 @@ for (let j = 0; j <= NS; j += 3) {
   for (let i = 0; i <= NS; i += 3) if (i === 0 || j === 0 || i === NS || j === NS) anchors.push(skinIndex.get(nodeId(i, j, NZ)));
 }
 
+/** 胸壁の表示面の奥行き [m] */
+const torsoZ = (x, y) => -0.004 - 0.07 * (x / 0.175) ** 4 - 0.01 * ((y + 0.005) / 0.17) ** 2;
+const OUTWARD = 12 * Math.PI / 180; // 体の丸みに沿って左右を外へ向ける角度
+
+/** 胸ローカルの変位を外向きの角度だけ回す。 */
+const turn = d => [cos * d[0] + sin * d[2], d[1], cos * d[2] - sin * d[0]];
+
+/**
+ * FEM の静止形状を表示用の左胸の位置へ置く。輪郭を丸くし、周縁は胸壁へなじませて、
+ * 内側の縁を支点に外へ向ける。動きの計算には影響しない。
+ */
+function place(rest) {
+  const form = makeBreast(ui.volume);
+  const half = Math.max(...form.skin.map(id => form.nodes[3 * id])), edge = form.layer * NZ;
+  cos = Math.cos(OUTWARD);
+  sin = Math.sin(OUTWARD);
+  return rest.map((p, k) => {
+    const [s, t] = form.st[form.skin[k]];
+    const x = p[0] * Math.sqrt((1 - t * t / 2) / (1 - 0.4 * t * t));
+    const y = p[1] * Math.sqrt((1 - s * s / 2) / (1 - 0.4 * s * s));
+    const q = turn([x, y, p[2] - edge * Math.max(Math.abs(s), Math.abs(t)) ** 4]);
+    const X = form.center[0] + q[0];
+    // 縁が胸壁の表示面より奥に沈むと、側面が黒い欠けに見える
+    return [X, q[1], Math.max(q[2] - half * sin, torsoZ(X, q[1]) - 0.001)];
+  });
+}
+
 function rebuild() {
   coef = coefficients(ui.volume, ui.garment);
   left ??= createBreast(coef);
   right ??= createBreast(coef);
   left.setCoefficients(coef);
   right.setCoefficients(coef);
-  rest = Array.from({ length: mesh.skin.length }, (_, k) => [coef.x0[3 * k], coef.x0[3 * k + 1], coef.x0[3 * k + 2]]);
+  const rest = Array.from({ length: mesh.skin.length }, (_, k) => [coef.x0[3 * k], coef.x0[3 * k + 1], coef.x0[3 * k + 2]]);
+  shown = place(rest);
   const points = mesh.points.map(p => [0, 1, 2].map(i => p.ids.reduce((s, id, a) => s + p.w[a] * rest[skinIndex.get(id)][i], 0)));
-  surface = { points, weights: rbfWeights([...points, ...anchors.map(k => rest[k])], rest) };
+  const marks = mesh.points.map(p => [0, 1, 2].map(i => p.ids.reduce((s, id, a) => s + p.w[a] * shown[skinIndex.get(id)][i], 0)));
+  surface = { marks, weights: rbfWeights([...points, ...anchors.map(k => rest[k])], rest) };
 }
 
 // ---- 入力 ---------------------------------------------------------------
@@ -76,15 +105,18 @@ function colormap(u) {
 
 /** 変形後の表面節点 (胸郭座標) と変位の大きさ [mm]。後ろに胸壁側の周縁を足す。 */
 function deformed(y, side) {
-  const skin = rest.map((p, k) => {
+  const skin = shown.map((p, k) => {
     const w = surface.weights[k], d = [0, 0, 0];
     for (let j = 0; j < 19; j++) for (let i = 0; i < 3; i++) d[i] += w[j] * y[3 * j + i];
+    const u = turn(d);
+    const x = p[0] + u[0] / 1000, y1 = p[1] + u[1] / 1000;
     return {
-      p: [side * (BASE_CENTER[0] + p[0] + d[0] / 1000), p[1] + d[1] / 1000, p[2] + d[2] / 1000],
+      p: [side * x, y1, Math.max(p[2] + u[2] / 1000, torsoZ(x, y1) - 0.001)],
       mm: Math.hypot(...d)
     };
   });
-  return skin.concat(RIM.map(k => ({ p: [side * (BASE_CENTER[0] + rest[k][0]), rest[k][1], -0.006], mm: 0 })));
+  // 側面は胸壁側だけを塞ぐ。表面の縁が胸壁に接する所では面積が 0 になる
+  return skin.concat(RIM.map(k => ({ p: [side * shown[k][0], shown[k][1], torsoZ(shown[k][0], shown[k][1]) - 0.001], mm: 0 })));
 }
 
 function torso() {
@@ -92,7 +124,8 @@ function torso() {
   for (let j = 0; j <= ny; j++) {
     for (let i = 0; i <= nx; i++) {
       const u = 2 * i / nx - 1, v = 2 * j / ny - 1;
-      verts.push({ p: [0.175 * u, 0.17 * v - 0.005, -0.004 - 0.07 * u ** 4 - 0.01 * v * v], mm: null });
+      const x = 0.175 * u, y = 0.17 * v - 0.005;
+      verts.push({ p: [x, y, torsoZ(x, y)], mm: null });
     }
   }
   const quads = [];
@@ -158,7 +191,8 @@ function draw() {
       else if (contour) color = colormap(q.reduce((s, k) => s + verts[k].mm, 0) / 4 / draw.range);
       else color = [205, 165, 148];
       faces.push({
-        depth: (a[2] + b[2] + c[2] + d[2]) / 4 - (isTorso ? 0.005 : 0),
+        // 正面側から見るとき、胸壁は必ず胸より奥なので先に描く (面の平均奥行きでは縁が欠ける)
+        depth: (a[2] + b[2] + c[2] + d[2]) / 4 - (isTorso ? (cy > -0.05 ? 10 : 0.005) : 0),
         pts: [a, b, c, d].map(screen),
         color: `rgb(${color.map(v => Math.round(v * shade)).join(',')})`
       });
@@ -180,8 +214,9 @@ function draw() {
   if ($('dots').checked) {
     ctx.fillStyle = dark ? '#fff' : '#000';
     for (const [y, side] of [[yl, 1], [yr, -1]]) {
-      surface.points.forEach((p, j) => {
-        const [x, v] = screen(view([side * (BASE_CENTER[0] + p[0] + y[3 * j] / 1000), p[1] + y[3 * j + 1] / 1000, p[2] + y[3 * j + 2] / 1000 + 0.001]));
+      surface.marks.forEach((p, j) => {
+        const u = turn([y[3 * j], y[3 * j + 1], y[3 * j + 2]]);
+        const [x, v] = screen(view([side * (p[0] + u[0] / 1000), p[1] + u[1] / 1000, p[2] + u[2] / 1000 + 0.001]));
         ctx.fillRect(x - 1.5, v - 1.5, 3, 3);
       });
     }

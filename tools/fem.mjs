@@ -1,6 +1,6 @@
 // 参照 FEM: 8節点六面体 (等容 neo-Hookean + 平均膨張 + 粘性 + 片効き繊維)、
 // 予伸長した2段剛性の皮膚膜、簡略化した着衣 (カップ+ストラップの片効きばね)。陽解法。
-import { BASE_CENTER, NZ, nodeId, NS } from '../sim/lib/geometry.js';
+import { NZ, nodeId, NS } from '../sim/lib/geometry.js';
 
 // 論文 表1 の定数 (部位倍率適用前)
 export const MATERIAL = {
@@ -288,7 +288,7 @@ export function createFem(mesh, params) {
     for (let i = 0; i < n; i++) {
       if (mesh.fixed[i]) continue;
       const o = 3 * i, m = mass[i];
-      const rx = x[o] + BASE_CENTER[0], ry = x[o + 1] + BASE_CENTER[1], rz = x[o + 2] + BASE_CENTER[2];
+      const rx = x[o] + mesh.center[0], ry = x[o + 1] + mesh.center[1], rz = x[o + 2] + mesh.center[2];
       const vx = v[o], vy = v[o + 1], vz = v[o + 2];
       const cx = wy * rz - wz * ry, cy = wz * rx - wx * rz, cz = wx * ry - wy * rx;
       let gx = fx - (ay * rz - az * ry) - (wy * cz - wz * cy) - 2 * (wy * vz - wz * vy);
