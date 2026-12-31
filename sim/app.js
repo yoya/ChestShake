@@ -28,6 +28,17 @@ const OUTWARD = 12 * Math.PI / 180; // 体の丸みに沿って左右を外へ�
 const turn = d => [cos * d[0] + sin * d[2], d[1], cos * d[2] - sin * d[0]];
 
 /**
+ * 張りを形に出す (表示のみ)。張りが弱いと下へ垂れて下側が膨らみ、上側がそげる。
+ * 強いと先が上を向き、上側が張って前へ出る。t は下縁 -1 〜 上縁 1。
+ */
+function sculpt(x, y, z, t, top, half) {
+  const k = 2 * ui.tension - 1, soft = Math.max(0, -k), firm = Math.max(0, k);
+  const h = Math.max(0, Math.min(1, z / top)); // 胸壁 0 〜 先端 1
+  const fill = soft * (t < 0 ? -0.25 * t : -0.22 * t) + firm * (0.1 * h + 0.3 * Math.max(0, t) * (1 - h));
+  return [x * (1 + 0.06 * soft), y + half * (0.16 * firm * h * h - 0.27 * soft * h ** 1.5), z * (1 + fill)];
+}
+
+/**
  * FEM の静止形状を表示用の左胸の位置へ置く。輪郭を丸くし、周縁は胸壁へなじませて、
  * 内側の縁を支点に外へ向ける。動きの計算には影響しない。
  */
@@ -36,11 +47,13 @@ function place(rest) {
   const half = Math.max(...form.skin.map(id => form.nodes[3 * id])), edge = form.layer * NZ;
   cos = Math.cos(OUTWARD);
   sin = Math.sin(OUTWARD);
+  const top = Math.max(...rest.map(p => p[2]));
   return rest.map((p, k) => {
     const [s, t] = form.st[form.skin[k]];
     const x = p[0] * Math.sqrt((1 - t * t / 2) / (1 - 0.4 * t * t));
     const y = p[1] * Math.sqrt((1 - s * s / 2) / (1 - 0.4 * s * s));
-    const q = turn([x, y, p[2] - edge * Math.max(Math.abs(s), Math.abs(t)) ** 4]);
+    const [X0, Y0, Z0] = sculpt(x, y, p[2] - edge * Math.max(Math.abs(s), Math.abs(t)) ** 4, t, top, half);
+    const q = turn([X0, Y0, Z0]);
     const X = form.center[0] + q[0];
     // 縁が胸壁の表示面より奥に沈むと、側面が黒い欠けに見える
     return [X, q[1], Math.max(q[2] - half * sin, torsoZ(X, q[1]) - 0.001)];
@@ -184,8 +197,8 @@ function draw() {
       const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
       const len = Math.hypot(...n) || 1;
       const sign = side < 0 ? -1 : 1; // 鏡映側は頂点の巻きが逆
-      const light = Math.max(0, sign * (0.35 * n[0] + 0.5 * n[1] + 0.8 * n[2]) / len);
-      const shade = 0.55 + 0.45 * light;
+      const light = Math.max(0, sign * (0.3 * n[0] + 0.7 * n[1] + 0.65 * n[2]) / len); // 上からの光で上下の形を見せる
+      const shade = 0.4 + 0.65 * light;
       let color;
       if (isTorso) color = dark ? [72, 72, 78] : [196, 196, 190];
       else if (contour) color = colormap(q.reduce((s, k) => s + verts[k].mm, 0) / 4 / draw.range);
