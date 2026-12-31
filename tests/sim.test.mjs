@@ -73,8 +73,9 @@ test('走行の先端の上下幅は、着衣なし > ブラ、大 > 小', () =>
   assert.ok(at(743.54, 'bare') > at(200, 'bare'));
 });
 
-test('走行の先端の上下幅は、張りが強いほど小さい', () => {
-  for (const volume of [200, 400, 743.54]) {
+// 大きいサイズは固有振動数が走行の上下動 (約 3 Hz) に近く、張りで上下幅がほとんど変わらないので対象外。
+test('400 mL 以下では、走行の先端の上下幅は張りが強いほど小さい', () => {
+  for (const volume of [100, 200, 400]) {
     const [soft, standard, firm] = TENSIONS.map(s => n3Range(run(coefficients(volume, 'bare', s), t => inputs('run', t), 2.7).slice(280)));
     assert.ok(soft > standard && standard > firm, `${volume}: ${soft} ${standard} ${firm}`);
   }
@@ -91,12 +92,21 @@ test('張りの補間は表の値の近くで連続', () => {
 });
 
 test('左右の胸は静止時に重ならず、間隔は 45 mm 以下', () => {
-  for (const tension of TENSIONS) {
-    for (const volume of VOLUMES) {
-      const mesh = makeBreast(volume, tension);
-      const gap = 2000 * (mesh.center[0] - Math.max(...mesh.skin.map(id => mesh.nodes[3 * id])));
-      assert.ok(gap > 0 && gap < 45, `${volume} ${tension}: ${gap}`);
-    }
+  for (const volume of VOLUMES) {
+    const mesh = makeBreast(volume);
+    const gap = 2000 * (mesh.center[0] - Math.max(...mesh.skin.map(id => mesh.nodes[3 * id])));
+    assert.ok(gap > 0 && gap < 45, `${volume}: ${gap}`);
+  }
+});
+
+test('静止時の先端は、張りが強いほど高い', () => {
+  for (const volume of VOLUMES) {
+    const mesh = makeBreast(volume), tip = mesh.points[N3];
+    const [soft, standard, firm] = TENSIONS.map(s => {
+      const { x0 } = coefficients(volume, 'bare', s);
+      return tip.ids.reduce((sum, id, a) => sum + tip.w[a] * x0[3 * mesh.skin.indexOf(id) + 1], 0);
+    });
+    assert.ok(soft < standard && standard < firm, `${volume}: ${soft} ${standard} ${firm}`);
   }
 });
 
@@ -109,7 +119,7 @@ test('体積の補間は表の値の近くで連続', () => {
 });
 
 const localPeak = (tension, amount, hz) => {
-  const mesh = makeBreast(400, tension);
+  const mesh = makeBreast(400);
   const points = mesh.points.map(p => [0, 1, 2].map(i => p.ids.reduce((s, id, a) => s + p.w[a] * mesh.nodes[3 * id + i], 0)));
   const local = createLocal(points, tension), target = new Float64Array(57);
   let peak = 0;
@@ -145,8 +155,8 @@ test('線形 RBF は中心の値を再現する', () => {
 });
 
 test('メッシュの体積は指定値と一致する', () => {
-  for (const [volume, tension] of VOLUMES.flatMap(v => TENSIONS.map(s => [v, s]))) {
-    const mesh = makeBreast(volume, tension);
+  for (const volume of VOLUMES) {
+    const mesh = makeBreast(volume);
     let v = 0;
     for (let k = 0; k < mesh.tris.length; k += 3) {
       const [a, b, c] = [0, 1, 2].map(i => mesh.tris[k + i]);
@@ -155,7 +165,7 @@ test('メッシュの体積は指定値と一致する', () => {
       const area = 0.5 * ((q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]));
       v += area * (p[2] + q[2] + r[2]) / 3;
     }
-    // 12分割の面は連続形状より小さい (張り0で3.5%、標準で2.6%、張り100%で1.5%)
-    assert.ok(Math.abs(v * 1e6 - volume) / volume < 0.04, `${volume}: ${v * 1e6}`);
+    // 12分割の面は連続形状より小さい (約 2.6%)
+    assert.ok(Math.abs(v * 1e6 - volume) / volume < 0.03, `${volume}: ${v * 1e6}`);
   }
 });

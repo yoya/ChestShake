@@ -1,7 +1,7 @@
 import model from './data/model.js';
 import { createBreast, createModel } from './lib/breast.js';
 import { rbfWeights, SUBSTEP } from './lib/formula.js';
-import { bilinear, makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
+import { APEX_T, bilinear, makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
 import { createLocal } from './lib/local.js';
 import { G, inputsFrom, mirror, pose, rotation } from './lib/motion.js';
 
@@ -37,9 +37,6 @@ const SKIRT = [1.7, 1.15, 1, 1];
 // 底面を横長にする倍率 (横, 縦)。FEM の底面は縦横が同じなので、高さ÷幅が約 0.8 になるよう直す
 const WIDE = 1.08, SHORT = 0.9;
 
-// 乳頭の目印を置く面座標 t (下縁 -1 〜 上縁 1)。張り 0, 0.5, 1 の順。張りが弱いほど低く下向き、強いほど高く上向きになる
-const NIPPLE_T = [-0.45, -0.15, 0.15];
-
 /** 表の値を log(体積) で折れ線補間する。 */
 function bySize(table) {
   let i = 0;
@@ -52,22 +49,11 @@ function bySize(table) {
 const turn = d => [cos * d[0] + sin * d[2], d[1], cos * d[2] - sin * d[0]];
 
 /**
- * 張りを形に出す (表示のみ)。張りが弱いと下へ垂れて下側が膨らみ、上側がそげる。
- * 強いと先が上を向き、上側が張って前へ出る。t は下縁 -1 〜 上縁 1。
- */
-function sculpt(x, y, z, t, top, half) {
-  const k = 2 * ui.tension - 1, soft = Math.max(0, -k), firm = Math.max(0, k);
-  const h = Math.max(0, Math.min(1, z / top)); // 胸壁 0 〜 先端 1
-  const fill = soft * (t < 0 ? -0.25 * t : -0.22 * t) + firm * (0.1 * h + 0.3 * Math.max(0, t) * (1 - h));
-  return [x * (1 + 0.06 * soft), y + half * (0.16 * firm * h * h - 0.27 * soft * h ** 1.5), z * (1 + fill)];
-}
-
-/**
  * FEM の静止形状を表示用の左胸の位置へ置く。輪郭を丸くし、周縁は胸壁へなじませて、
  * 内側の縁を支点に外へ向けたあと、体積に応じて中央へ寄せて広げる。動きの計算には影響しない。
  */
 function place(rest) {
-  const form = makeBreast(ui.volume, ui.tension);
+  const form = makeBreast(ui.volume);
   const half = Math.max(...form.skin.map(id => form.nodes[3 * id])), edge = form.layer * NZ;
   const angle = bySize(OUTWARD) * Math.PI / 180;
   cos = Math.cos(angle);
@@ -78,14 +64,14 @@ function place(rest) {
     const [s, t] = form.st[form.skin[k]];
     const x = p[0] * Math.sqrt((1 - t * t / 2) / (1 - 0.4 * t * t));
     const y = p[1] * Math.sqrt((1 - s * s / 2) / (1 - 0.4 * s * s));
-    const [X0, Y0, Z0] = sculpt(x, y, p[2] - edge * Math.max(Math.abs(s), Math.abs(t)) ** 4, t, top, half);
+    const Z0 = p[2] - edge * Math.max(Math.abs(s), Math.abs(t)) ** 4;
     const Z = Z0 > 0 ? top * (Z0 / top) ** skirt : Z0;
-    const q = turn([X0 * WIDE * widen, Y0 * SHORT * widen, Z * depth]);
+    const q = turn([x * WIDE * widen, y * SHORT * widen, Z * depth]);
     return { p: [form.center[0] + q[0], q[1], q[2] - half * WIDE * widen * sin], high: p[2] > 0.3 * top };
   });
   // 内側の端はふくらみの部分で測る (胸壁ぎわの縁ではなく、ふくらみ同士が接するように)
   const edgeX = Math.min(...placed.filter(v => v.high).map(v => v.p[0]));
-  const spread = bySize(SPREAD) * (1.25 - 0.5 * ui.tension); // 張りがあるほど形を保って広がりにくい
+  const spread = bySize(SPREAD);
   return placed.map(({ p }) => {
     const X = Math.max(MIDLINE, bySize(INNER) + (p[0] - edgeX) * (1 + spread)), Y = p[1] * (1 + 0.3 * spread);
     // 縁が胸壁の表示面より奥に沈むと、側面が黒い欠けに見える
@@ -203,6 +189,12 @@ RIM.forEach((k, m) => {
   QUADS.push([k, n * n + m, n * n + next, RIM[next]]);
 });
 
+/** 面座標 (s,t) の位置。points は表面節点の座標。 */
+function onSurface(points, s, t) {
+  const b = bilinear(s, t);
+  return [0, 1, 2].map(k => b.ids.reduce((sum, id, m) => sum + b.w[m] * points[skinIndex.get(id)][k], 0));
+}
+
 function draw() {
   const canvas = $('view'), ctx = fit(canvas);
   const width = canvas.clientWidth, height = canvas.clientHeight;
@@ -227,6 +219,7 @@ function draw() {
   const vmax = Math.max(10, ...shapes[0].map(v => v.mm), ...shapes[1].map(v => v.mm));
   draw.range = draw.range ? Math.max(vmax, draw.range * 0.995) : vmax;
 
+  const paint = (color, shade) => `rgb(${color.map(v => Math.round(v * shade)).join(',')})`;
   const faces = [];
   const add = (verts, quads, isTorso, side) => {
     const pts = verts.map(v => view(v.p));
@@ -246,7 +239,7 @@ function draw() {
         // 正面側から見るとき、胸壁は必ず胸より奥なので先に描く (面の平均奥行きでは縁が欠ける)
         depth: (a[2] + b[2] + c[2] + d[2]) / 4 - (isTorso ? (cy > -0.05 ? 10 : 0.005) : 0),
         pts: [a, b, c, d].map(screen),
-        color: `rgb(${color.map(v => Math.round(v * shade)).join(',')})`
+        color: paint(color, shade)
       });
     }
   };
@@ -254,19 +247,14 @@ function draw() {
   add(shapes[0], QUADS, false, 1);
   add(shapes[1], QUADS, false, -1);
   if ($('nipple').checked) {
-    const u2 = 2 * ui.tension, i = Math.min(1, Math.floor(u2));
-    const tn = NIPPLE_T[i] + (u2 - i) * (NIPPLE_T[i + 1] - NIPPLE_T[i]);
     const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     for (const [shape, side] of [[shapes[0], 1], [shapes[1], -1]]) {
-      // 変形後の表面の点と向きから、小さな円錐を立てる
-      const at = (s, t) => {
-        const b = bilinear(s, t);
-        return [0, 1, 2].map(k => b.ids.reduce((sum, id, m) => sum + b.w[m] * shape[skinIndex.get(id)].p[k], 0));
-      };
-      const du = at(0.12, tn).map((v, k) => v - at(-0.12, tn)[k]), dv = at(0, tn + 0.12).map((v, k) => v - at(0, tn - 0.12)[k]);
+      // 変形後の先端 (N3 と同じ点) の位置と面の向きから、小さな円錐を立てる
+      const skin = shape.map(v => v.p), at = (s, t) => onSurface(skin, s, t);
+      const du = at(0.12, APEX_T).map((v, k) => v - at(-0.12, APEX_T)[k]), dv = at(0, APEX_T + 0.12).map((v, k) => v - at(0, APEX_T - 0.12)[k]);
       const normal = unit(cross(du, dv)).map(v => side * v), e1 = unit(du), e2 = cross(normal, e1);
-      const base = at(0, tn).map((v, k) => v + 0.0005 * normal[k]);
+      const base = at(0, APEX_T).map((v, k) => v + 0.0005 * normal[k]);
       if (view(base.map((v, k) => v + normal[k]))[2] - view(base)[2] < -0.4) continue; // 裏側は描かない
       const tip = view(base.map((v, k) => v + 0.008 * normal[k]));
       const ring = Array.from({ length: 10 }, (_, m) => {
@@ -280,7 +268,7 @@ function draw() {
         faces.push({
           depth: (p[2] + q[2] + tip[2]) / 3 + 0.015, // 下の面に埋もれないよう手前に寄せる
           pts: [p, q, tip].map(screen),
-          color: `rgb(${[158, 92, 84].map(v => Math.round(v * shade)).join(',')})`
+          color: paint([158, 92, 84], shade)
         });
       });
     }

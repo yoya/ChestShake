@@ -21,15 +21,16 @@ function material(volume) {
   return { stiff: mix('stiff'), visc: mix('visc') };
 }
 
+// 張りは胸を上から吊る繊維の強さと初期張力だけを変える。組織・皮膚・周縁の硬さと粘性は共通
+const FIBER = { 0: { fiberMul: 0.3, pre: 0.8 }, 0.5: { fiberMul: 1, pre: 1 }, 1: { fiberMul: 3, pre: 1.3 } };
+
 const jobs = [];
 for (const tension of TENSIONS) {
-  // 張りは組織・皮膚・周縁の硬さを 0.5〜2 倍にする。粘性は減衰比がほぼ保たれるよう平方根で追従させる
-  const scale = 2 ** (2 * tension - 1);
   for (const volume of VOLUMES) {
     const { stiff, visc } = material(volume);
     for (const garment of GARMENTS) {
       for (const [motion, duration] of Object.entries({ ...FIT, ...EVAL })) {
-        jobs.push({ volume, garment, tension, motion, duration, rim: params.rim * scale, spec: params.garments[garment], stiff: stiff * scale, visc: visc * Math.sqrt(scale) });
+        jobs.push({ volume, garment, tension, motion, duration, rim: params.rim, spec: params.garments[garment], stiff, visc, ...FIBER[tension] });
       }
     }
   }

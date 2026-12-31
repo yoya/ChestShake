@@ -27,12 +27,14 @@ const BARRIER = 4; // bulk に対する倍率
 const ramp = (x, w) => 0.5 * (x + Math.sqrt(x * x + w * w));
 
 /**
- * params: { stiff, visc, rim, garment: 'bare'|..., spec: { kn, ks, cd, slack } }
+ * params: { stiff, visc, rim, fiberMul, pre, garment: 'bare'|..., spec: { kn, ks, cd, slack } }
  * stiff は mu, fiber, a1, a2 に、visc は eta にかける倍率。rim は周縁ばね [N/m]。
+ * fiberMul は胸を上から吊る繊維の強さの倍率、pre はその初期張力 (基準形状で pre 倍に伸びた状態とみなす)。
  */
 export function createFem(mesh, params) {
   const M = MATERIAL;
-  const mu = M.mu * params.stiff, fiber = M.fiber * params.stiff, eta = M.eta * params.visc;
+  const mu = M.mu * params.stiff, eta = M.eta * params.visc;
+  const fiberMul = params.fiberMul ?? 1, pre = params.pre ?? 1, fiber = M.fiber * params.stiff * fiberMul;
   const A1 = M.a1 * params.stiff, A2 = M.a2 * params.stiff, bulk = M.bulk * Math.max(1, params.stiff / 2);
   const X = mesh.nodes, n = X.length / 3, ne = mesh.hexes.length / 8;
   const dN = new Float64Array(ne * 8 * 8 * 3), wg = new Float64Array(ne * 8), dir = new Float64Array(ne * 8 * 3);
@@ -173,8 +175,8 @@ export function createFem(mesh, params) {
           const my = F[k + 3] * ax + F[k + 4] * ay + F[k + 5] * az;
           const mz = F[k + 6] * ax + F[k + 7] * ay + F[k + 8] * az;
           const lam = Math.sqrt(mx * mx + my * my + mz * mz);
-          if (lam > 1) {
-            const s = fiber * (lam - 1) / lam;
+          if (lam * pre > 1) { // 繊維は引っ張りにだけ効く
+            const s = fiber * pre * (lam * pre - 1) / lam;
             p0 += s * mx * ax; p1 += s * mx * ay; p2 += s * mx * az;
             p3 += s * my * ax; p4 += s * my * ay; p5 += s * my * az;
             p6 += s * mz * ax; p7 += s * mz * ay; p8 += s * mz * az;
@@ -272,8 +274,8 @@ export function createFem(mesh, params) {
   // 陽解法の安定限界は最薄の要素厚の2乗にほぼ比例した (100〜985 mL の静止計算で確認した経験則)。
   // 5 ms を割り切る刻みにする。
   const h2 = mesh.layer * mesh.layer;
-  // 標準より硬くする (張りが強い) ときは、硬さに反比例して刻みを細かくする
-  const limit = Math.min(MAX_DT, 9 * h2, 0.4 * M.rho * h2 / (4 * eta)) * Math.min(1, 1.6 / params.stiff);
+  // 硬い組織や強い繊維では刻みを細かくする
+  const limit = Math.min(MAX_DT, 9 * h2, 0.4 * M.rho * h2 / (4 * eta)) * Math.min(1, 1.6 / (params.stiff * Math.sqrt(fiberMul)));
   const dt = 5e-3 / Math.ceil(5e-3 / limit);
 
   /** 1ステップ (fem.dt 秒)。input は motion.js の11成分。damp は質量比例の追加減衰 [1/s]。 */
