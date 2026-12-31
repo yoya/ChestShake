@@ -30,6 +30,10 @@ const SIZES = [100, 400, 600, 985];         // mL
 const INNER = [0.018, 0.016, 0.004, -0.008];  // 内側の端の位置 [m]。負の分は中央で押し合って平らになる
 const SPREAD = [0, 0.08, 0.14, 0.24];       // 横の拡大率の増分
 const OUTWARD = [12, 10, 8, 5];             // 体の丸みに沿って左右を外へ向ける角度 [度]
+// 突出の倍率。小さい胸は底面の割に薄いので、体積を保ったまま前後を縮めて縦横を広げる
+const DEPTH = [0.55, 0.9, 1, 1];
+// 裾の指数。1 より大きいと縁が段にならず、胸板へなだらかにつながる
+const SKIRT = [1.7, 1.15, 1, 1];
 // 底面を横長にする倍率 (横, 縦)。FEM の底面は縦横が同じなので、高さ÷幅が約 0.8 になるよう直す
 const WIDE = 1.08, SHORT = 0.9;
 
@@ -66,13 +70,15 @@ function place(rest) {
   cos = Math.cos(angle);
   sin = Math.sin(angle);
   const top = Math.max(...rest.map(p => p[2]));
+  const depth = bySize(DEPTH), widen = 1 / Math.sqrt(depth), skirt = bySize(SKIRT);
   const placed = rest.map((p, k) => {
     const [s, t] = form.st[form.skin[k]];
     const x = p[0] * Math.sqrt((1 - t * t / 2) / (1 - 0.4 * t * t));
     const y = p[1] * Math.sqrt((1 - s * s / 2) / (1 - 0.4 * s * s));
     const [X0, Y0, Z0] = sculpt(x, y, p[2] - edge * Math.max(Math.abs(s), Math.abs(t)) ** 4, t, top, half);
-    const q = turn([X0 * WIDE, Y0 * SHORT, Z0]);
-    return { p: [form.center[0] + q[0], q[1], q[2] - half * WIDE * sin], high: p[2] > 0.3 * top };
+    const Z = Z0 > 0 ? top * (Z0 / top) ** skirt : Z0;
+    const q = turn([X0 * WIDE * widen, Y0 * SHORT * widen, Z * depth]);
+    return { p: [form.center[0] + q[0], q[1], q[2] - half * WIDE * widen * sin], high: p[2] > 0.3 * top };
   });
   // 内側の端はふくらみの部分で測る (胸壁ぎわの縁ではなく、ふくらみ同士が接するように)
   const edgeX = Math.min(...placed.filter(v => v.high).map(v => v.p[0]));
