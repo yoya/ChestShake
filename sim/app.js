@@ -30,6 +30,8 @@ const SIZES = [100, 400, 600, 985];         // mL
 const INNER = [0.018, 0.016, 0.004, -0.008];  // 内側の端の位置 [m]。負の分は中央で押し合って平らになる
 const SPREAD = [0, 0.08, 0.14, 0.24];       // 横の拡大率の増分
 const OUTWARD = [12, 10, 8, 5];             // 体の丸みに沿って左右を外へ向ける角度 [度]
+// 底面を横長にする倍率 (横, 縦)。FEM の底面は縦横が同じなので、高さ÷幅が約 0.8 になるよう直す
+const WIDE = 1.08, SHORT = 0.9;
 
 /** 表の値を log(体積) で折れ線補間する。 */
 function bySize(table) {
@@ -69,8 +71,8 @@ function place(rest) {
     const x = p[0] * Math.sqrt((1 - t * t / 2) / (1 - 0.4 * t * t));
     const y = p[1] * Math.sqrt((1 - s * s / 2) / (1 - 0.4 * s * s));
     const [X0, Y0, Z0] = sculpt(x, y, p[2] - edge * Math.max(Math.abs(s), Math.abs(t)) ** 4, t, top, half);
-    const q = turn([X0, Y0, Z0]);
-    return { p: [form.center[0] + q[0], q[1], q[2] - half * sin], high: p[2] > 0.3 * top };
+    const q = turn([X0 * WIDE, Y0 * SHORT, Z0]);
+    return { p: [form.center[0] + q[0], q[1], q[2] - half * WIDE * sin], high: p[2] > 0.3 * top };
   });
   // 内側の端はふくらみの部分で測る (胸壁ぎわの縁ではなく、ふくらみ同士が接するように)
   const edgeX = Math.min(...placed.filter(v => v.high).map(v => v.p[0]));
