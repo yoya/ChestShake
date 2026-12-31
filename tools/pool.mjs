@@ -16,7 +16,7 @@ if (!isMainThread) {
 export function createPool(module, name, size = availableParallelism() - 2) {
   const workers = Array.from({ length: size }, () => new Worker(new URL(import.meta.url), { workerData: { module: module.href ?? module, name } }));
   return {
-    map(jobs) {
+    map(jobs, onResult) {
       return new Promise((resolve, reject) => {
         const out = new Array(jobs.length);
         let next = 0, done = 0;
@@ -26,6 +26,7 @@ export function createPool(module, name, size = availableParallelism() - 2) {
           w.removeAllListeners('message');
           w.once('message', m => {
             out[i] = m.value;
+            onResult?.(m.value, i);
             if (++done === jobs.length) resolve(out);
             else feed(w);
           });

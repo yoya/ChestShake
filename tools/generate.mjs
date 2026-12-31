@@ -1,9 +1,11 @@
-// 全36条件 (9体積 × 4着衣) の FEM を動かし、out/fem.bin に保存する (10〜20分)。
+// 全36条件 (9体積 × 4着衣) の FEM を動かし、out/fem.bin に保存する。
+// 1本ごとに out/cache/ へ保存するので、中断しても同じコマンドで続きから計算する。
 //     node tools/generate.mjs
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { serialize } from 'node:v8';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { deserialize, serialize } from 'node:v8';
 import { GARMENTS, VOLUMES } from '../sim/lib/geometry.js';
-import { createPool } from './pool.mjs';
+import { createPool, rng } from './pool.mjs';
 
 export const FIT = { walk: 2.6, run: 2.7, bend: 3.0, twist: 2.8, squat: 3.2, impact: 2.8, sway: 3.0, shake: 3.2, tumble: 3.5 };
 export const EVAL = { dance: 3.0, random: 3.2 };
@@ -26,8 +28,34 @@ for (const volume of VOLUMES) {
     }
   }
 }
+// キャッシュ名に条件と計算コードの内容を含め、どれかが変われば計算し直す
+const sources = ['../sim/lib/geometry.js', '../sim/lib/motion.js', '../sim/data/gait.js', './fem.mjs', './measure.mjs']
+  .map(f => readFileSync(new URL(f, import.meta.url), 'utf8')).join('');
+const cache = new URL('../out/cache/', import.meta.url);
+mkdirSync(cache, { recursive: true });
+const files = jobs.map(job => new URL(`${createHash('sha1').update(JSON.stringify(job) + sources).digest('hex')}.bin`, cache));
+const results = files.map(f => (existsSync(f) ? deserialize(readFileSync(f)) : null));
+
+// 進み具合から残り時間を見積もれるよう、重い条件が偏らない順にする
+const random = rng(1);
+const todo = [...jobs.keys()].filter(i => !results[i]).map(i => [random(), i]).sort((a, b) => a[0] - b[0]).map(e => e[1]);
+console.log(`${jobs.length} 本中 ${jobs.length - todo.length} 本は計算済み`);
+const started = Date.now();
+let done = 0;
 const pool = createPool(new URL('./measure.mjs', import.meta.url), 'record');
-const results = await pool.map(jobs);
+await pool.map(todo.map(i => jobs[i]), (r, k) => {
+  const i = todo[k];
+  results[i] = r;
+  if (!r.error) {
+    const partial = new URL(`${files[i].href}.part`);
+    writeFileSync(partial, serialize(r));
+    renameSync(partial, files[i]);
+  }
+  if (++done % 20 === 0 || done === todo.length) {
+    const minutes = (Date.now() - started) / 60000;
+    console.log(`${done}/${todo.length} 経過 ${minutes.toFixed(0)} 分, 残り約 ${(minutes * (todo.length - done) / done).toFixed(0)} 分`);
+  }
+});
 await pool.close();
 
 const data = {};
@@ -37,7 +65,6 @@ jobs.forEach((job, i) => {
   data[key] ??= { volume: job.volume, garment: job.garment, x0: r.x0, motions: {} };
   data[key].motions[job.motion] = { y: r.y, snaps: r.snaps, minJ: r.minJ, duration: job.duration };
 });
-mkdirSync(new URL('../out/', import.meta.url), { recursive: true });
 writeFileSync(new URL('../out/fem.bin', import.meta.url), serialize({ fit: Object.keys(FIT), eval: Object.keys(EVAL), data }));
 const minJ = Math.min(...results.map(r => r.minJ));
 console.log(`${Object.keys(data).length} 条件, ${jobs.length} 本, min J = ${minJ.toFixed(2)}`);
