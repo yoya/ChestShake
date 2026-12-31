@@ -2,13 +2,14 @@ import model from './data/model.js';
 import { createBreast, createModel } from './lib/breast.js';
 import { rbfWeights, SUBSTEP } from './lib/formula.js';
 import { makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
+import { createLocal } from './lib/local.js';
 import { G, inputsFrom, mirror, pose, rotation } from './lib/motion.js';
 
 const $ = id => document.getElementById(id);
 const coefficients = createModel(model);
 
 const ui = { volume: 400, tension: 0.5, garment: 'bare', motion: 'run' };
-let coef, left, right, surface, shown, cos, sin;
+let coef, left, right, surface, shown, cos, sin, wobble;
 let t = 0, playing = true, camera = { yaw: 40 * Math.PI / 180, pitch: 0.08 };
 const trace = [];
 
@@ -71,6 +72,7 @@ function rebuild() {
   const points = mesh.points.map(p => [0, 1, 2].map(i => p.ids.reduce((s, id, a) => s + p.w[a] * rest[skinIndex.get(id)][i], 0)));
   const marks = mesh.points.map(p => [0, 1, 2].map(i => p.ids.reduce((s, id, a) => s + p.w[a] * shown[skinIndex.get(id)][i], 0)));
   surface = { marks, weights: rbfWeights([...points, ...anchors.map(k => rest[k])], rest) };
+  wobble = [createLocal(points, ui.tension), createLocal(points, ui.tension)];
 }
 
 // ---- 入力 ---------------------------------------------------------------
@@ -97,6 +99,8 @@ function advance(seconds) {
     const input = ui.motion === 'drag' ? handInput(SUBSTEP) : inputsFrom(u => pose(ui.motion, u), t - SUBSTEP / 2);
     left.step(input, SUBSTEP);
     right.step(mirror(input), SUBSTEP);
+    wobble[0].step(left.output($('history').checked), SUBSTEP);
+    wobble[1].step(right.output($('history').checked), SUBSTEP);
   }
 }
 
@@ -184,7 +188,10 @@ function draw() {
   const screen = v => [width / 2 + v[0] * scale, height / 2 - v[1] * scale];
   const contour = $('contour').checked;
   const yl = left.output($('history').checked), yr = right.output($('history').checked);
-  const shapes = [deformed(yl, 1), deformed(yr, -1)];
+  // 表示する19点の変位は、式の出力に局所の揺れを足したもの (グラフと数値は式の出力のまま)
+  const amount = +$('local').value;
+  const [dl, dr] = [yl, yr].map((y, i) => wobble[i].offset(amount).map((e, k) => e + y[k]));
+  const shapes = [deformed(dl, 1), deformed(dr, -1)];
   const vmax = Math.max(10, ...shapes[0].map(v => v.mm), ...shapes[1].map(v => v.mm));
   draw.range = draw.range ? Math.max(vmax, draw.range * 0.995) : vmax;
 
@@ -226,7 +233,7 @@ function draw() {
   }
   if ($('dots').checked) {
     ctx.fillStyle = dark ? '#fff' : '#000';
-    for (const [y, side] of [[yl, 1], [yr, -1]]) {
+    for (const [y, side] of [[dl, 1], [dr, -1]]) {
       surface.marks.forEach((p, j) => {
         const u = turn([y[3 * j], y[3 * j + 1], y[3 * j + 2]]);
         const [x, v] = screen(view([side * (p[0] + u[0] / 1000), p[1] + u[1] / 1000, p[2] + u[2] / 1000 + 0.001]));
@@ -281,16 +288,19 @@ function sync() {
   ui.garment = $('garment').value;
   $('volumeOut').textContent = `${ui.volume.toFixed(0)} mL`;
   $('tensionOut').textContent = `${Math.round(100 * ui.tension)}% ${ui.tension < 0.35 ? 'まるみ' : ui.tension > 0.65 ? '張り' : '標準'}`;
+  $('localOut').textContent = `×${(+$('local').value).toFixed(1)}`;
   $('speedOut').textContent = `×${(+$('speed').value).toFixed(2)}`;
 }
 $('volume').addEventListener('input', () => { sync(); rebuild(); trace.length = 0; });
 $('tension').addEventListener('input', () => { sync(); rebuild(); trace.length = 0; });
 $('garment').addEventListener('change', () => { sync(); rebuild(); trace.length = 0; });
 $('speed').addEventListener('input', sync);
+$('local').addEventListener('input', sync);
 $('motion').addEventListener('change', () => {
   ui.motion = $('motion').value;
   t = 0;
   trace.length = 0;
+  for (const w of wobble) w.reset();
   for (const k of ['pos', 'vel', 'acc', 'target']) hand[k] = [0, 0, 0];
 });
 $('play').addEventListener('click', () => {

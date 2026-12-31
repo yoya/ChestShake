@@ -5,6 +5,7 @@ import model from '../sim/data/model.js';
 import { createBreast, createModel } from '../sim/lib/breast.js';
 import { eigenSymmetric, rbfWeights, SUBSTEP } from '../sim/lib/formula.js';
 import { GARMENTS, makeBreast, N3, TENSIONS, VOLUMES } from '../sim/lib/geometry.js';
+import { createLocal } from '../sim/lib/local.js';
 import { inputs, mirror, MOTIONS, REST } from '../sim/lib/motion.js';
 
 const coefficients = createModel(model);
@@ -105,6 +106,30 @@ test('体積の補間は表の値の近くで連続', () => {
     const scale = Math.max(...a[key].map(Math.abs));
     a[key].forEach((v, i) => assert.ok(Math.abs(v - b[key][i]) < 1e-3 * scale, `${key}[${i}]`));
   }
+});
+
+const localPeak = (tension, amount, hz) => {
+  const mesh = makeBreast(400, tension);
+  const points = mesh.points.map(p => [0, 1, 2].map(i => p.ids.reduce((s, id, a) => s + p.w[a] * mesh.nodes[3 * id + i], 0)));
+  const local = createLocal(points, tension), target = new Float64Array(57);
+  let peak = 0;
+  for (let s = 0; s * SUBSTEP < 3; s++) {
+    for (let j = 0; j < 19; j++) target[3 * j + 1] = 30 * Math.sin(2 * Math.PI * hz * s * SUBSTEP);
+    local.step(target, SUBSTEP);
+    peak = Math.max(peak, ...local.offset(amount).map(Math.abs));
+  }
+  return { peak, spread: Math.max(...local.offset(amount)) - Math.min(...local.offset(amount).filter((_, i) => i % 3 === 1)) };
+};
+
+test('局所の揺れは、静止と強さ0では 0、大きさに上限があり、点ごとに異なる', () => {
+  assert.equal(localPeak(0.5, 1, 0).peak, 0);
+  assert.equal(localPeak(0.5, 0, 2.7).peak, 0);
+  for (const tension of TENSIONS) {
+    const { peak, spread } = localPeak(tension, 2, 2.7);
+    assert.ok(peak > 1 && peak <= 12, `${tension}: ${peak}`);
+    assert.ok(spread > 0.5, `${tension}: ${spread}`);
+  }
+  assert.ok(localPeak(0, 1, 2.7).peak > localPeak(1, 1, 2.7).peak);
 });
 
 test('mirror は2回で元に戻る', () => {
