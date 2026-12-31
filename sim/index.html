@@ -14,6 +14,7 @@
   h1 { font-size: 16px; margin: 0 0 4px; }
   p.note { margin: 0; color: var(--sub); font-size: 12px; }
   header { grid-column: 1 / -1; }
+  a { color: var(--accent); }
   canvas { display: block; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; touch-action: none; }
   #view { aspect-ratio: 4 / 3; cursor: grab; }
   #chart { height: 130px; margin-top: 8px; }
@@ -32,6 +33,7 @@
   <header>
     <h1>低次元式による胸部揺れシミュレーター</h1>
     <p class="note">成人モデル。係数は本実装の簡易 FEM から同定したもので、元論文の係数でも実測値でもありません。</p>
+    <p class="note">手法の出典: <a href="https://x.com/ru__ru__ru__ru/status/2137823360226877795" target="_blank" rel="noopener">るー (@ru__ru__ru__ru) さんが公開した論文</a>。歩行・走行の合成データ: <a href="https://github.com/na-bey/gait-motion-lab" target="_blank" rel="noopener">gait-motion-lab</a> (<a href="data/LICENSE-gait-motion-lab">MIT License</a>)。</p>
     <p id="error"></p>
   </header>
   <section>
