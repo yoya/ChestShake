@@ -36,7 +36,7 @@ for (const tension of TENSIONS) {
   }
 }
 // キャッシュ名に条件と計算コードの内容を含め、どれかが変われば計算し直す
-const sources = ['../sim/lib/geometry.js', '../sim/lib/motion.js', '../sim/data/gait.js', './fem.mjs', './measure.mjs']
+const sources = ['../sim/lib/garment.js', '../sim/lib/geometry.js', '../sim/lib/motion.js', '../sim/data/gait.js', './fem.mjs', './measure.mjs']
   .map(f => readFileSync(new URL(f, import.meta.url), 'utf8')).join('');
 const cache = new URL('../out/cache/', import.meta.url);
 mkdirSync(cache, { recursive: true });

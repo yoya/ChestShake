@@ -1,5 +1,6 @@
 // 参照 FEM: 8節点六面体 (等容 neo-Hookean + 平均膨張 + 粘性 + 片効き繊維)、
 // 予伸長した2段剛性の皮膚膜、簡略化した着衣 (カップ+ストラップの片効きばね)。陽解法。
+import { GARMENT_EDGES } from '../sim/lib/garment.js';
 import { NZ, nodeId, NS } from '../sim/lib/geometry.js';
 
 // 論文 表1 の定数 (部位倍率適用前)
@@ -8,15 +9,11 @@ export const MATERIAL = {
   a1: 4.55, a2: 1748, prestretch: 1.065, onset: 0.301
 };
 
-// 着衣は非公開なので本実装の仮定。覆う範囲はここで決め、強さ (kn: 外向き [Pa/m], ks: 下がり [Pa/m],
+// 着衣は非公開なので本実装の仮定。覆う範囲は sim/lib/garment.js、強さ (kn: 外向き [Pa/m], ks: 下がり [Pa/m],
 // cd: 減衰 [Pa·s/m], slack: 締め込み [m]) は calibrate.mjs が論文の値に合わせて探す。
 const smoothstep = x => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
-const below = (t, edge) => smoothstep((edge - t) / 0.25 + 0.5);
-const COVER = {
-  bra: (s, t) => below(t, 0.35),
-  sports: (s, t) => below(t, 0.75),
-  bikini: (s, t) => below(t, 0.45) * below(-t, 0.55) * smoothstep((0.75 * (0.65 - t) - Math.abs(s)) / 0.25 + 0.5)
-};
+/** 縁で 0.5 になり、面座標で 0.25 の幅をかけて 0 から 1 へ移る。 */
+const coverage = edges => (s, t) => edges(s, t).reduce((p, m) => p * smoothstep(m / 0.25 + 0.5), 1);
 
 export const MAX_DT = 1e-4;
 const ARM_ACCEL = 2.0; // 腕振りが上外側を引く加速度 [m/s²] (仮定)
@@ -107,7 +104,7 @@ export function createFem(mesh, params) {
   }
 
   const skin = mesh.skin;
-  const garment = params.garment === 'bare' ? null : { ...params.spec, cover: COVER[params.garment] };
+  const garment = params.garment === 'bare' ? null : { ...params.spec, cover: coverage(GARMENT_EDGES[params.garment]) };
   const cover = new Float64Array(n), armW = new Float64Array(n);
   for (const id of skin) {
     const len = Math.hypot(normal[3 * id], normal[3 * id + 1], normal[3 * id + 2]) || 1;

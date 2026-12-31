@@ -1,6 +1,7 @@
 import model from './data/model.js';
 import { createBreast, createModel } from './lib/breast.js';
 import { rbfWeights, SUBSTEP } from './lib/formula.js';
+import { GARMENT_EDGES } from './lib/garment.js';
 import { APEX_T, bilinear, makeBreast, nodeId, N3, NS, NZ } from './lib/geometry.js';
 import { createLocal } from './lib/local.js';
 import { G, inputsFrom, mirror, pose, rotation } from './lib/motion.js';
@@ -189,11 +190,39 @@ RIM.forEach((k, m) => {
   QUADS.push([k, n * n + m, n * n + next, RIM[next]]);
 });
 
+// 着衣の色と、肩ひも・下帯の幅 [m]。neck があるひもは首もとへ寄せる。覆う範囲は lib/garment.js
+const FABRIC = {
+  bra: { color: [212, 204, 222], strap: 0.008, band: 0.014 },
+  sports: { color: [64, 118, 142], strap: 0.022, band: 0.03 },
+  bikini: { color: [188, 68, 96], strap: 0.0035, band: 0.005, neck: 0.018 }
+};
+
 /** 面座標 (s,t) の位置。points は表面節点の座標。 */
 function onSurface(points, s, t) {
   const b = bilinear(s, t);
   return [0, 1, 2].map(k => b.ids.reduce((sum, id, m) => sum + b.w[m] * points[skinIndex.get(id)][k], 0));
 }
+
+/** 面座標の範囲 (margins がすべて正) で多角形を切り取る。頂点は { p, m }。 */
+function clipToGarment(polygon) {
+  let out = polygon;
+  for (let e = 0; e < polygon[0].m.length && out.length; e++) {
+    const next = [];
+    out.forEach((u, i) => {
+      const v = out[(i + 1) % out.length];
+      if (u.m[e] > 0) next.push(u);
+      if ((u.m[e] > 0) !== (v.m[e] > 0)) {
+        const f = u.m[e] / (u.m[e] - v.m[e]), mix = (a, b) => a.map((x, j) => x + f * (b[j] - x));
+        next.push({ p: mix(u.p, v.p), m: mix(u.m, v.m) });
+      }
+    });
+    out = next;
+  }
+  return out;
+}
+
+// 胸の面の各頂点の面座標。側面の胸壁側の頂点は、対応する周縁と同じ
+const UV = [...mesh.skin, ...RIM.map(k => mesh.skin[k])].map(id => mesh.st[id]);
 
 function draw() {
   const canvas = $('view'), ctx = fit(canvas);
@@ -219,6 +248,7 @@ function draw() {
   const vmax = Math.max(10, ...shapes[0].map(v => v.mm), ...shapes[1].map(v => v.mm));
   draw.range = draw.range ? Math.max(vmax, draw.range * 0.995) : vmax;
 
+  const fabric = FABRIC[ui.garment], edges = GARMENT_EDGES[ui.garment];
   const paint = (color, shade) => `rgb(${color.map(v => Math.round(v * shade)).join(',')})`;
   const faces = [];
   const add = (verts, quads, isTorso, side) => {
@@ -235,11 +265,14 @@ function draw() {
       if (isTorso) color = dark ? [72, 72, 78] : [196, 196, 190];
       else if (contour) color = colormap(q.reduce((s, k) => s + verts[k].mm, 0) / 4 / draw.range);
       else color = [205, 165, 148];
+      // 着衣が覆う部分は、同じ面の上に切り抜いた多角形を重ねる (色分け中は塗らない)
+      const cloth = fabric && !isTorso && !contour ? clipToGarment([a, b, c, d].map((p, m) => ({ p, m: edges(...UV[q[m]]) }))) : [];
       faces.push({
         // 正面側から見るとき、胸壁は必ず胸より奥なので先に描く (面の平均奥行きでは縁が欠ける)
         depth: (a[2] + b[2] + c[2] + d[2]) / 4 - (isTorso ? (cy > -0.05 ? 10 : 0.005) : 0),
         pts: [a, b, c, d].map(screen),
-        color: paint(color, shade)
+        color: paint(color, shade),
+        over: cloth.length > 2 && { pts: cloth.map(v => screen(v.p)), color: paint(fabric.color, shade) }
       });
     }
   };
@@ -268,20 +301,52 @@ function draw() {
         faces.push({
           depth: (p[2] + q[2] + tip[2]) / 3 + 0.015, // 下の面に埋もれないよう手前に寄せる
           pts: [p, q, tip].map(screen),
-          color: paint([158, 92, 84], shade)
+          color: paint(fabric ? [250, 200, 60] : [158, 92, 84], shade)
         });
       });
     }
   }
+  if (fabric && cy > -0.05) { // 肩ひも・下帯・左右をつなぐ部分。背面からは描かない
+    // path に沿った帯を面に分けて足す
+    const ribbon = (path, width, depthOf, color) => {
+      for (let i = 0; i + 1 < path.length; i++) {
+        const a = path[i], b = path[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const w = [-(b[1] - a[1]) / len * width / 2, (b[0] - a[0]) / len * width / 2];
+        const pts = [[a, 1], [b, 1], [b, -1], [a, -1]].map(([p, k]) => view([p[0] + k * w[0], p[1] + k * w[1], p[2]]));
+        faces.push({ depth: depthOf(pts.reduce((s, p) => s + p[2], 0) / 4), pts: pts.map(screen), color });
+      }
+    };
+    const lift = p => [p[0], p[1], p[2] + 0.002];
+    const onTorso = (x, y) => [x, y, torsoZ(x, y) + 0.002];
+    const bandY = Math.min(...shown.map(p => p[1])) + 0.003 - fabric.band / 2;
+    ribbon(Array.from({ length: 15 }, (_, i) => onTorso(0.35 * i / 14 - 0.175, bandY)), fabric.band, d => d - 9.9, paint(fabric.color, 0.75));
+    const top = edges(0, 0)[0], inner = [];
+    for (const [shape, side] of [[shapes[0], 1], [shapes[1], -1]]) {
+      const skin = shape.map(v => v.p);
+      const path = [0, 1, 2, 3].map(k => lift(onSurface(skin, 0, top + (1 - top) * k / 3)));
+      const [x0, y0, z0] = path[3], x1 = side * (fabric.neck ?? onSurface(shown, 0, 1)[0]);
+      for (let k = 1; k <= 4; k++) {
+        const u = k / 4, x = x0 + u * (x1 - x0), y = y0 + u * (0.163 - y0);
+        path.push([x, y, Math.max((1 - u) * z0, torsoZ(x, y) + 0.002)]);
+      }
+      ribbon(path, fabric.strap, d => d + 0.012, paint(fabric.color, 0.85));
+      inner.push(lift(onSurface(skin, -1, -0.2)));
+    }
+    const mid = [0, (inner[0][1] + inner[1][1]) / 2];
+    ribbon([inner[0], onTorso(...mid), inner[1]], fabric.band * 0.8, d => d + 0.002, paint(fabric.color, 0.75));
+  }
   faces.sort((a, b) => a.depth - b.depth);
   for (const f of faces) {
-    ctx.beginPath();
-    f.pts.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p)));
-    ctx.closePath();
-    ctx.fillStyle = f.color;
-    ctx.fill();
-    ctx.strokeStyle = f.color;
-    ctx.stroke();
+    for (const part of [f, f.over]) {
+      if (!part) continue;
+      ctx.beginPath();
+      part.pts.forEach((p, i) => (i ? ctx.lineTo(...p) : ctx.moveTo(...p)));
+      ctx.closePath();
+      ctx.fillStyle = part.color;
+      ctx.fill();
+      ctx.strokeStyle = part.color;
+      ctx.stroke();
+    }
   }
   if ($('dots').checked) {
     ctx.fillStyle = dark ? '#fff' : '#000';
