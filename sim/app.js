@@ -9,7 +9,7 @@ import { G, inputsFrom, mirror, pose, rotation } from './lib/motion.js';
 const $ = id => document.getElementById(id);
 const coefficients = createModel(model);
 
-const ui = { volume: 400, tension: 0.5, garment: 'bare', motion: 'run' };
+const ui = { volume: 300, tension: 0.5, garment: 'bare', motion: 'run' };
 let coef, left, right, surface, shown, cos, sin, wobble;
 let t = 0, playing = true, camera = { yaw: 40 * Math.PI / 180, pitch: 0.08 };
 const trace = [];
